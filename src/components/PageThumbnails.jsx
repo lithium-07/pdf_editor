@@ -1,80 +1,85 @@
-import { useEffect, useState } from 'react';
-import { loadPDFForRendering, renderPageToCanvas } from '../utils/pdfUtils';
-import { GripVertical, RotateCw, Trash2, Copy } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { RotateCw, Trash2, Copy, FilePlus2 } from 'lucide-react';
+import { renderPageToCanvas } from '../utils/pdfUtils';
+import AnnotationSvg from './AnnotationSvg';
+
+const THUMB_WIDTH = 132;
+
+function Thumbnail({ pdfDoc, index, annotations }) {
+  const canvasRef = useRef(null);
+  const [size, setSize] = useState(null);
+  useEffect(() => {
+    if (!pdfDoc || index >= pdfDoc.numPages) return undefined;
+    let cancelled = false;
+    pdfDoc.getPage(index + 1).then(page => {
+      if (cancelled || !canvasRef.current) return null;
+      const vp = page.getViewport({ scale: 1 });
+      setSize({ width: vp.width, height: vp.height });
+      return renderPageToCanvas(pdfDoc, index + 1, canvasRef.current, THUMB_WIDTH / vp.width);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [pdfDoc, index]);
+
+  const h = size ? (THUMB_WIDTH * size.height) / size.width : THUMB_WIDTH * 1.3;
+  return (
+    <div className="relative bg-white" style={{ width: THUMB_WIDTH, height: h }}>
+      <canvas ref={canvasRef} className="absolute inset-0" />
+      {size && <AnnotationSvg annotations={annotations} width={size.width} height={size.height} />}
+    </div>
+  );
+}
 
 export default function PageThumbnails({
-  pdfBytes, currentPage, setCurrentPage, totalPages,
-  onRotatePage, onDeletePage, onDuplicatePage, onReorderPages
+  pdfDoc, pages, currentPage, setCurrentPage, onRotatePage, onDeletePage, onDuplicatePage, onInsertPage, onMovePage,
 }) {
-  const [thumbnails, setThumbnails] = useState([]);
-  const [draggedIdx, setDraggedIdx] = useState(null);
-  const [dragOverIdx, setDragOverIdx] = useState(null);
+  const [dragIdx, setDragIdx] = useState(null);
+  const [overIdx, setOverIdx] = useState(null);
+  const listRef = useRef(null);
 
   useEffect(() => {
-    if (!pdfBytes) { setThumbnails([]); return; }
-    const gen = async () => {
-      const doc = await loadPDFForRendering(pdfBytes);
-      const thumbs = [];
-      for (let i = 1; i <= doc.numPages; i++) {
-        const canvas = document.createElement('canvas');
-        await renderPageToCanvas(doc, i, canvas, 0.15);
-        thumbs.push({ pageNum: i, dataUrl: canvas.toDataURL() });
-      }
-      setThumbnails(thumbs);
-    };
-    gen();
-  }, [pdfBytes, totalPages]);
+    listRef.current?.querySelector(`[data-index="${currentPage}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [currentPage]);
 
-  const handleDrop = (e, dropIdx) => {
+  const drop = (e, idx) => {
     e.preventDefault();
-    if (draggedIdx !== null && draggedIdx !== dropIdx) {
-      const order = Array.from({ length: totalPages }, (_, i) => i);
-      const [removed] = order.splice(draggedIdx, 1);
-      order.splice(dropIdx, 0, removed);
-      onReorderPages(order);
-    }
-    setDraggedIdx(null);
-    setDragOverIdx(null);
+    if (dragIdx !== null && dragIdx !== idx) onMovePage(dragIdx, idx);
+    setDragIdx(null);
+    setOverIdx(null);
   };
 
-  if (!thumbnails.length) return <div className="w-40 bg-neutral-950 border-r border-neutral-800" />;
-
   return (
-    <div className="w-40 bg-neutral-950 border-r border-neutral-800 overflow-y-auto p-2 space-y-2">
-      {thumbnails.map((t, idx) => (
+    <div ref={listRef} className="w-44 shrink-0 space-y-3 overflow-y-auto border-r border-neutral-800 bg-neutral-950 p-3" aria-label="Pages">
+      {pages.map((anns, idx) => (
         <div
-          key={t.pageNum}
+          key={idx}
+          data-index={idx}
           draggable
-          onDragStart={() => setDraggedIdx(idx)}
-          onDragOver={(e) => { e.preventDefault(); setDragOverIdx(idx); }}
-          onDragLeave={() => setDragOverIdx(null)}
-          onDrop={(e) => handleDrop(e, idx)}
-          onDragEnd={() => { setDraggedIdx(null); setDragOverIdx(null); }}
-          onClick={() => setCurrentPage(t.pageNum)}
-          className={`group relative rounded overflow-hidden cursor-pointer transition-all
-            ${currentPage === t.pageNum ? 'ring-2 ring-white' : 'ring-1 ring-neutral-700 hover:ring-neutral-600'}
-            ${dragOverIdx === idx ? 'ring-2 ring-blue-500 scale-105' : ''}
-            ${draggedIdx === idx ? 'opacity-50' : ''}`}
+          onDragStart={e => { setDragIdx(idx); e.dataTransfer.effectAllowed = 'move'; }}
+          onDragOver={e => { e.preventDefault(); setOverIdx(idx); }}
+          onDragLeave={() => setOverIdx(o => (o === idx ? null : o))}
+          onDrop={e => drop(e, idx)}
+          onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+          onClick={() => setCurrentPage(idx)}
+          className={`group relative mx-auto w-fit cursor-pointer rounded transition-all
+            ${currentPage === idx ? 'ring-2 ring-blue-500' : 'ring-1 ring-neutral-800 hover:ring-neutral-600'}
+            ${overIdx === idx && dragIdx !== idx ? 'ring-2 ring-blue-300' : ''}
+            ${dragIdx === idx ? 'opacity-40' : ''}`}
         >
-          <img src={t.dataUrl} alt={`Page ${t.pageNum}`} className="w-full bg-white" draggable={false} />
-          <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 px-2 py-1">
-            <span className="text-xs">{t.pageNum}</span>
-          </div>
-          <div className="absolute top-1 left-1 opacity-0 group-hover:opacity-100">
-            <GripVertical size={12} className="text-white drop-shadow cursor-grab" />
-          </div>
-          <div className="absolute top-1 right-1 flex gap-0.5 opacity-0 group-hover:opacity-100">
-            <button onClick={(e) => { e.stopPropagation(); onRotatePage(idx); }} className="p-1 bg-black/60 rounded">
-              <RotateCw size={10} />
-            </button>
-            <button onClick={(e) => { e.stopPropagation(); onDuplicatePage(idx); }} className="p-1 bg-black/60 rounded">
-              <Copy size={10} />
-            </button>
-            {totalPages > 1 && (
-              <button onClick={(e) => { e.stopPropagation(); onDeletePage(idx); }} className="p-1 bg-red-600/80 rounded">
-                <Trash2 size={10} />
+          <Thumbnail pdfDoc={pdfDoc} index={idx} annotations={anns} />
+          <div className="mt-1 pb-0.5 text-center text-xs text-neutral-400">{idx + 1}</div>
+          <div className="absolute right-1 top-1 flex flex-col gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+            {[
+              { icon: RotateCw, label: 'Rotate', fn: () => onRotatePage(idx, 90) },
+              { icon: Copy, label: 'Duplicate', fn: () => onDuplicatePage(idx) },
+              { icon: FilePlus2, label: 'Insert blank page after', fn: () => onInsertPage(idx) },
+              ...(pages.length > 1 ? [{ icon: Trash2, label: 'Delete', fn: () => onDeletePage(idx), danger: true }] : []),
+            ].map(b => (
+              <button key={b.label} title={b.label} aria-label={`${b.label} page ${idx + 1}`}
+                onClick={e => { e.stopPropagation(); b.fn(); }}
+                className={`rounded p-1 text-white shadow ${b.danger ? 'bg-red-600/90 hover:bg-red-600' : 'bg-neutral-900/85 hover:bg-neutral-700'}`}>
+                <b.icon size={12} />
               </button>
-            )}
+            ))}
           </div>
         </div>
       ))}

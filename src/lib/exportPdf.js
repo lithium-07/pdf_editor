@@ -169,7 +169,7 @@ export async function exportPdf(bytes, pages, opts = {}) {
           if (!canEncode(f, text.replace(/\r?\n|\r/g, ''))) {
             if (opts.rasterizeText) {
               const raster = await opts.rasterizeText(ann);
-              drawImageAt(await image(raster.src), ann.x, ann.y, raster.width, raster.height);
+              drawImageAt(await image(raster.src), ann.x, ann.y, raster.width, raster.height, ann.opacity ?? 1);
               break;
             }
           }
@@ -178,7 +178,7 @@ export async function exportPdf(bytes, pages, opts = {}) {
             const safe = [...line].filter(ch => canEncode(f, ch)).join('');
             if (!safe) return;
             const p = at(ann.x, ann.y + baselineOffset(ann.fontSize, li));
-            page.drawText(safe, { x: p.x, y: p.y, size: ann.fontSize, font: f, color, rotate });
+            page.drawText(safe, { x: p.x, y: p.y, size: ann.fontSize, font: f, color, rotate, opacity: ann.opacity ?? 1 });
           });
           break;
         }

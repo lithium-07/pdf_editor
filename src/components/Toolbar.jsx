@@ -1,81 +1,109 @@
+import { useEffect, useRef, useState } from 'react';
 import {
-  MousePointer2, Type, PenTool, Highlighter, Image, RotateCw, RotateCcw,
-  Trash2, Download, FilePlus, Scissors, ZoomIn, ZoomOut, Undo, Redo, Save, Eraser
+  RotateCw, RotateCcw, Trash2, Download, FilePlus, Scissors, ZoomIn, ZoomOut, Undo2, Redo2,
+  FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2,
 } from 'lucide-react';
+import { TOOLS } from '../lib/tools';
 
-const tools = [
-  { id: 'select', icon: MousePointer2, label: 'Select' },
-  { id: 'text', icon: Type, label: 'Add Text' },
-  { id: 'signature', icon: PenTool, label: 'Signature' },
-  { id: 'highlight', icon: Highlighter, label: 'Highlight' },
-  { id: 'image', icon: Image, label: 'Add Image' },
-  { id: 'erase', icon: Eraser, label: 'Erase' },
-];
+const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+
+function IconButton({ icon: Icon, label, onClick, disabled, active, shortcut }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      title={shortcut ? `${label} (${shortcut})` : label}
+      aria-label={label}
+      aria-pressed={active}
+      className={`rounded-md p-2 transition-colors disabled:opacity-30 ${active ? 'bg-white text-black' : 'text-neutral-200 hover:bg-neutral-800'}`}
+    >
+      <Icon size={18} />
+    </button>
+  );
+}
+
+function Divider() {
+  return <div className="mx-1 h-6 w-px shrink-0 bg-neutral-800" />;
+}
+
+function Menu({ label, icon: Icon, items }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = e => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div className="relative" ref={ref}>
+      <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-neutral-200 hover:bg-neutral-800" aria-haspopup="menu" aria-expanded={open}>
+        <Icon size={16} /><span className="hidden lg:inline">{label}</span>
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-neutral-800 bg-neutral-900 py-1 shadow-2xl">
+          {items.map(it => (
+            <button key={it.label} role="menuitem" disabled={it.disabled} onClick={() => { setOpen(false); it.onClick(); }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-neutral-200 hover:bg-neutral-800 disabled:opacity-40">
+              <it.icon size={15} className="text-neutral-400" />{it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Toolbar({
-  activeTool, setActiveTool, onAction, zoom, setZoom,
-  onUndo, onRedo, canUndo, canRedo,
-  onMerge, onSplit, onCompress, onSave, onDownload, hasDocument
+  tool, setTool, zoom, setZoom, fitWidth, onUndo, onRedo, canUndo, canRedo,
+  onRotate, onDeletePage, onInsertPage, canDeletePage,
+  onMerge, onSplit, onPageNumbers, onWatermark, onPrint, onDownload, saveState, busy,
 }) {
+  const zoomLabel = `${Math.round(zoom * 100)}%`;
   return (
-    <div className="bg-neutral-900 border-b border-neutral-800 px-3 py-2 flex items-center gap-1 overflow-x-auto">
-      <div className="flex items-center gap-0.5 pr-2 border-r border-neutral-800">
-        <button onClick={onUndo} disabled={!canUndo} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30" title="Undo">
-          <Undo size={18} />
-        </button>
-        <button onClick={onRedo} disabled={!canRedo} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30" title="Redo">
-          <Redo size={18} />
-        </button>
-      </div>
+    <div className="flex items-center gap-0.5 overflow-x-auto border-b border-neutral-800 bg-neutral-900 px-2 py-1.5">
+      <IconButton icon={Undo2} label="Undo" shortcut="⌘Z" onClick={onUndo} disabled={!canUndo} />
+      <IconButton icon={Redo2} label="Redo" shortcut="⇧⌘Z" onClick={onRedo} disabled={!canRedo} />
+      <Divider />
+      {TOOLS.map(t => (
+        <IconButton key={t.id} icon={t.icon} label={t.label} shortcut={t.key} active={tool === t.id} onClick={() => setTool(t.id)} />
+      ))}
+      <Divider />
+      <IconButton icon={RotateCcw} label="Rotate page left" onClick={() => onRotate(-90)} />
+      <IconButton icon={RotateCw} label="Rotate page right" onClick={() => onRotate(90)} />
+      <IconButton icon={FilePlus2} label="Insert blank page after this one" onClick={onInsertPage} />
+      <IconButton icon={Trash2} label="Delete page" onClick={onDeletePage} disabled={!canDeletePage} />
+      <Divider />
+      <IconButton icon={ZoomOut} label="Zoom out" shortcut="⌘−" onClick={() => setZoom(Math.max(0.25, zoom / 1.2))} />
+      <select
+        value=""
+        onChange={e => (e.target.value === 'fit' ? fitWidth() : setZoom(Number(e.target.value)))}
+        className="w-[70px] cursor-pointer rounded-md bg-transparent px-1 py-1.5 text-center text-sm text-neutral-300 hover:bg-neutral-800"
+        aria-label="Zoom"
+      >
+        <option value="" hidden>{zoomLabel}</option>
+        <option value="fit">Fit width</option>
+        {ZOOM_PRESETS.map(z => <option key={z} value={z}>{Math.round(z * 100)}%</option>)}
+      </select>
+      <IconButton icon={ZoomIn} label="Zoom in" shortcut="⌘+" onClick={() => setZoom(Math.min(4, zoom * 1.2))} />
+      <IconButton icon={Maximize2} label="Fit width" shortcut="⌘0" onClick={fitWidth} />
 
-      <div className="flex items-center gap-0.5 px-2 border-r border-neutral-800">
-        {tools.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setActiveTool(t.id)}
-            disabled={!hasDocument}
-            className={`p-2 rounded transition-all ${activeTool === t.id ? 'bg-white text-black' : 'hover:bg-neutral-800 disabled:opacity-30'}`}
-            title={t.label}
-          >
-            <t.icon size={18} />
-          </button>
-        ))}
-      </div>
-
-      <div className="flex items-center gap-0.5 px-2 border-r border-neutral-800">
-        <button onClick={() => onAction('rotateLeft')} disabled={!hasDocument} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30" title="Rotate Left">
-          <RotateCcw size={18} />
-        </button>
-        <button onClick={() => onAction('rotateRight')} disabled={!hasDocument} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30" title="Rotate Right">
-          <RotateCw size={18} />
-        </button>
-        <button onClick={() => onAction('deletePage')} disabled={!hasDocument} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30" title="Delete Page">
-          <Trash2 size={18} />
-        </button>
-      </div>
-
-      <div className="flex items-center gap-1 px-2 border-r border-neutral-800">
-        <button onClick={() => setZoom(Math.max(0.5, zoom - 0.25))} disabled={!hasDocument} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30">
-          <ZoomOut size={18} />
-        </button>
-        <span className="text-sm w-12 text-center text-neutral-400">{Math.round(zoom * 100)}%</span>
-        <button onClick={() => setZoom(Math.min(3, zoom + 0.25))} disabled={!hasDocument} className="p-2 rounded hover:bg-neutral-800 disabled:opacity-30">
-          <ZoomIn size={18} />
-        </button>
-      </div>
-
-      <div className="flex items-center gap-1 ml-auto">
-        <button onClick={onMerge} className="flex items-center gap-1 px-3 py-2 rounded hover:bg-neutral-800 text-sm">
-          <FilePlus size={16} /> <span className="hidden sm:inline">Merge</span>
-        </button>
-        <button onClick={onSplit} disabled={!hasDocument} className="flex items-center gap-1 px-3 py-2 rounded hover:bg-neutral-800 text-sm disabled:opacity-30">
-          <Scissors size={16} /> <span className="hidden sm:inline">Split</span>
-        </button>
-        <button onClick={onSave} disabled={!hasDocument} className="flex items-center gap-1 px-3 py-2 rounded hover:bg-neutral-800 text-sm disabled:opacity-30">
-          <Save size={16} />
-        </button>
-        <button onClick={onDownload} disabled={!hasDocument} className="flex items-center gap-1 px-4 py-2 rounded bg-white text-black font-medium text-sm disabled:opacity-30">
-          <Download size={16} /> <span className="hidden sm:inline">Download</span>
+      <div className="ml-auto flex items-center gap-1 pl-2">
+        <span className="flex items-center gap-1 whitespace-nowrap px-2 text-xs text-neutral-500" aria-live="polite">
+          {busy ? <><Loader2 size={13} className="animate-spin" />{busy}</> :
+            saveState === 'saved' ? <><Check size={13} />Saved in browser</> : 'Saving…'}
+        </span>
+        <Menu label="Pages" icon={Scissors} items={[
+          { label: 'Merge with other PDFs…', icon: FilePlus, onClick: onMerge },
+          { label: 'Split or extract pages…', icon: Scissors, onClick: onSplit },
+        ]} />
+        <Menu label="More" icon={MoreHorizontal} items={[
+          { label: 'Add page numbers…', icon: Hash, onClick: onPageNumbers },
+          { label: 'Add watermark…', icon: Stamp, onClick: onWatermark },
+          { label: 'Print…', icon: Printer, onClick: onPrint },
+        ]} />
+        <button onClick={onDownload} className="flex items-center gap-1.5 rounded-md bg-white px-3.5 py-2 text-sm font-medium text-black hover:bg-neutral-200">
+          <Download size={16} /> Download
         </button>
       </div>
     </div>

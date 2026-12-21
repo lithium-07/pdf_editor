@@ -1,172 +1,234 @@
-import { useState, useRef, useEffect } from 'react';
-import { X, Pen, Type, Upload, Trash2, Check, Save } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Pen, Type, Upload, Save, X, Check, PenTool } from 'lucide-react';
 import { saveSignature, getAllSignatures, deleteSignature } from '../utils/storage';
+import { Modal, Button } from './ui';
 
-export default function SignatureModal({ isOpen, onClose, onInsert }) {
-  const [mode, setMode] = useState('draw');
-  const [saved, setSaved] = useState([]);
-  const [name, setName] = useState('');
-  const canvasRef = useRef(null);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [penColor, setPenColor] = useState('#000000');
-  const [typedText, setTypedText] = useState('');
-  const [uploaded, setUploaded] = useState(null);
+const INKS = ['#111827', '#1e3a8a', '#1d4ed8'];
+const SCRIPT_FONTS = [
+  { label: 'Script', css: '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive' },
+  { label: 'Brush', css: '"Brush Script MT", "Segoe Script", cursive' },
+  { label: 'Hand', css: '"Bradley Hand", "Comic Sans MS", cursive' },
+];
 
-  useEffect(() => {
-    if (isOpen) getAllSignatures().then(setSaved);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (mode === 'draw' && canvasRef.current) {
-      const ctx = canvasRef.current.getContext('2d');
-      ctx.fillStyle = 'white';
-      ctx.fillRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+// Crop a canvas to its non-transparent pixels and return a PNG data URL.
+function trimmedPng(canvas, pad = 6) {
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
     }
-  }, [mode, isOpen]);
+  }
+  if (maxX < 0) return null;
+  minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+  maxX = Math.min(width - 1, maxX + pad); maxY = Math.min(height - 1, maxY + pad);
+  const out = document.createElement('canvas');
+  out.width = maxX - minX + 1;
+  out.height = maxY - minY + 1;
+  out.getContext('2d').drawImage(canvas, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+}
 
-  const startDraw = (e) => {
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = (e.clientX || e.touches?.[0]?.clientX) - rect.left;
-    const y = (e.clientY || e.touches?.[0]?.clientY) - rect.top;
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.strokeStyle = penColor;
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    setIsDrawing(true);
-  };
+function DrawPad({ color, padRef, onDirty }) {
+  const drawing = useRef(false);
+  const last = useRef(null);
 
-  const draw = (e) => {
-    if (!isDrawing) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = (e.clientX || e.touches?.[0]?.clientX) - rect.left;
-    const y = (e.clientY || e.touches?.[0]?.clientY) - rect.top;
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.lineTo(x, y);
-    ctx.stroke();
-  };
-
-  const stopDraw = () => setIsDrawing(false);
-
-  const clear = () => {
-    const ctx = canvasRef.current.getContext('2d');
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-  };
-
-  const getDrawn = () => canvasRef.current.toDataURL('image/png');
-
-  const getTyped = () => {
-    const c = document.createElement('canvas');
-    c.width = 300; c.height = 100;
+  useEffect(() => {
+    const c = padRef.current;
+    const ratio = window.devicePixelRatio || 1;
+    c.width = c.clientWidth * ratio;
+    c.height = c.clientHeight * ratio;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, 300, 100);
-    ctx.font = '36px cursive';
-    ctx.fillStyle = '#000';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(typedText, 150, 50);
-    return c.toDataURL('image/png');
-  };
+    ctx.scale(ratio, ratio);
+  }, [padRef]);
 
-  const handleInsert = () => {
-    let data = mode === 'draw' ? getDrawn() : mode === 'type' ? getTyped() : uploaded;
-    if (data) { onInsert(data); onClose(); }
+  const point = e => {
+    const r = padRef.current.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top, p: e.pressure || 0.5 };
   };
-
-  const handleSave = async () => {
-    let data = mode === 'draw' ? getDrawn() : mode === 'type' ? getTyped() : uploaded;
-    if (data) {
-      await saveSignature({ name: name || `Sig ${saved.length + 1}`, data });
-      setName('');
-      getAllSignatures().then(setSaved);
-    }
+  const down = e => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drawing.current = true;
+    last.current = point(e);
   };
-
-  if (!isOpen) return null;
+  const move = e => {
+    if (!drawing.current) return;
+    const p = point(e);
+    const ctx = padRef.current.getContext('2d');
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.6 + p.p * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(last.current.x, last.current.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    last.current = p;
+    onDirty(true);
+  };
+  const up = () => { drawing.current = false; };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-      <div className="bg-neutral-900 border border-neutral-800 rounded-xl w-full max-w-lg">
-        <div className="flex items-center justify-between p-4 border-b border-neutral-800">
-          <h2 className="font-semibold">Add Signature</h2>
-          <button onClick={onClose} className="p-1 hover:bg-neutral-800 rounded"><X size={18} /></button>
-        </div>
+    <canvas ref={padRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      className="h-44 w-full cursor-crosshair touch-none rounded-lg bg-white" />
+  );
+}
 
-        <div className="flex border-b border-neutral-800">
-          {[{ id: 'draw', icon: Pen }, { id: 'type', icon: Type }, { id: 'upload', icon: Upload }, { id: 'saved', icon: Save }].map(t => (
-            <button key={t.id} onClick={() => setMode(t.id)}
-              className={`flex-1 py-2 text-sm flex justify-center items-center gap-1 ${mode === t.id ? 'bg-neutral-800 text-white' : 'text-neutral-400'}`}>
-              <t.icon size={14} /> {t.id.charAt(0).toUpperCase() + t.id.slice(1)}
-            </button>
-          ))}
-        </div>
+export default function SignatureModal({ onClose, onInsert }) {
+  const [mode, setMode] = useState('draw');
+  const [saved, setSaved] = useState([]);
+  const [color, setColor] = useState(INKS[0]);
+  const [typed, setTyped] = useState('');
+  const [font, setFont] = useState(SCRIPT_FONTS[0].css);
+  const [uploaded, setUploaded] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const padRef = useRef(null);
 
-        <div className="p-4">
-          {mode === 'draw' && (
-            <div>
-              <div className="flex gap-2 mb-2">
-                {['#000', '#1e40af', '#dc2626'].map(c => (
-                  <button key={c} onClick={() => setPenColor(c)}
-                    className={`w-6 h-6 rounded-full border-2 ${penColor === c ? 'border-white' : 'border-transparent'}`}
-                    style={{ backgroundColor: c }} />
-                ))}
-                <button onClick={clear} className="ml-auto text-xs px-2 py-1 bg-neutral-800 rounded">Clear</button>
-              </div>
-              <canvas ref={canvasRef} width={450} height={150}
-                className="w-full bg-white rounded cursor-crosshair touch-none"
-                onMouseDown={startDraw} onMouseMove={draw} onMouseUp={stopDraw} onMouseLeave={stopDraw}
-                onTouchStart={startDraw} onTouchMove={draw} onTouchEnd={stopDraw} />
-            </div>
-          )}
-          {mode === 'type' && (
-            <div>
-              <input type="text" value={typedText} onChange={e => setTypedText(e.target.value)}
-                placeholder="Type your name" className="w-full p-2 bg-neutral-800 rounded border border-neutral-700 mb-2" />
-              <div className="bg-white rounded p-4 text-center">
-                <span style={{ fontFamily: 'cursive', fontSize: 32, color: '#000' }}>{typedText || 'Signature'}</span>
-              </div>
-            </div>
-          )}
-          {mode === 'upload' && (
-            <label className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-neutral-700 rounded cursor-pointer hover:border-neutral-500">
-              {uploaded ? <img src={uploaded} className="max-h-24" /> : <><Upload size={24} className="text-neutral-500 mb-2" /><span className="text-sm text-neutral-400">Upload image</span></>}
-              <input type="file" accept="image/*" className="hidden" onChange={e => {
-                const f = e.target.files[0];
-                if (f) { const r = new FileReader(); r.onload = ev => setUploaded(ev.target.result); r.readAsDataURL(f); }
-              }} />
-            </label>
-          )}
-          {mode === 'saved' && (
-            <div className="grid grid-cols-2 gap-2">
-              {saved.length === 0 ? <p className="col-span-2 text-center text-neutral-500 py-4">No saved signatures</p> :
-                saved.map(s => (
-                  <div key={s.id} onClick={() => { onInsert(s.data); onClose(); }}
-                    className="bg-white rounded p-2 cursor-pointer hover:ring-2 hover:ring-white relative group">
-                    <img src={s.data} className="h-12 w-full object-contain" />
-                    <button onClick={e => { e.stopPropagation(); deleteSignature(s.id).then(() => getAllSignatures().then(setSaved)); }}
-                      className="absolute top-1 right-1 p-0.5 bg-red-500 rounded-full opacity-0 group-hover:opacity-100"><X size={10} /></button>
-                  </div>
-                ))}
-            </div>
-          )}
-        </div>
+  useEffect(() => {
+    getAllSignatures().then(list => {
+      setSaved(list);
+      if (list.length) setMode('saved');
+    });
+  }, []);
 
-        {mode !== 'saved' && (
-          <div className="flex items-center justify-between p-4 border-t border-neutral-800">
-            <div className="flex items-center gap-2">
-              <input type="text" value={name} onChange={e => setName(e.target.value)} placeholder="Name..."
-                className="px-2 py-1 text-sm bg-neutral-800 rounded border border-neutral-700 w-28" />
-              <button onClick={handleSave} className="px-3 py-1 text-sm bg-neutral-800 rounded hover:bg-neutral-700">Save</button>
-            </div>
-            <button onClick={handleInsert} className="px-4 py-2 bg-white text-black rounded font-medium flex items-center gap-1">
-              <Check size={16} /> Insert
-            </button>
+  const clearPad = () => {
+    const c = padRef.current;
+    c?.getContext('2d').clearRect(0, 0, c.width, c.height);
+    setDirty(false);
+  };
+
+  const typedPng = () => {
+    if (!typed.trim()) return null;
+    const c = document.createElement('canvas');
+    c.width = 1200; c.height = 300;
+    const ctx = c.getContext('2d');
+    ctx.font = `120px ${font}`;
+    ctx.fillStyle = color;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(typed, 30, 150, 1140);
+    return trimmedPng(c);
+  };
+
+  const current = () => {
+    if (mode === 'draw') return dirty ? trimmedPng(padRef.current) : null;
+    if (mode === 'type') return typedPng();
+    if (mode === 'upload') return uploaded;
+    return null;
+  };
+
+  const insert = async () => {
+    const data = current();
+    if (!data) return;
+    if (remember) await saveSignature({ name: mode === 'type' ? typed : `Signature ${saved.length + 1}`, data });
+    onInsert(data);
+  };
+
+  const readUpload = f => {
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      // Re-encode as PNG so the exporter can embed it whatever the source format.
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        setUploaded(c.toDataURL('image/png'));
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(f);
+  };
+
+  const tabs = [
+    { id: 'draw', icon: Pen, label: 'Draw' },
+    { id: 'type', icon: Type, label: 'Type' },
+    { id: 'upload', icon: Upload, label: 'Upload' },
+    { id: 'saved', icon: Save, label: `Saved${saved.length ? ` (${saved.length})` : ''}` },
+  ];
+  const canInsert = mode === 'draw' ? dirty : mode === 'type' ? !!typed.trim() : mode === 'upload' ? !!uploaded : false;
+
+  return (
+    <Modal title="Add signature" icon={PenTool} onClose={onClose}
+      footer={mode !== 'saved' && (
+        <>
+          <label className="mr-auto flex items-center gap-2 text-sm text-neutral-400">
+            <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="accent-blue-500" />
+            Remember for next time
+          </label>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={insert} disabled={!canInsert}><Check size={16} />Insert</Button>
+        </>
+      )}>
+      <div className="flex border-b border-neutral-800">
+        {tabs.map(t => (
+          <button key={t.id} onClick={() => setMode(t.id)}
+            className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-sm ${mode === t.id ? 'bg-neutral-800 text-white' : 'text-neutral-400 hover:text-neutral-200'}`}>
+            <t.icon size={14} />{t.label}
+          </button>
+        ))}
+      </div>
+      <div className="space-y-3 p-4">
+        {(mode === 'draw' || mode === 'type') && (
+          <div className="flex items-center gap-2">
+            {INKS.map(c => (
+              <button key={c} title={c} onClick={() => setColor(c)} style={{ backgroundColor: c }}
+                className={`h-6 w-6 rounded-full border border-neutral-600 ${color === c ? 'ring-2 ring-blue-500 ring-offset-2 ring-offset-neutral-900' : ''}`} />
+            ))}
+            {mode === 'draw' && <Button variant="subtle" className="ml-auto" onClick={clearPad}>Clear</Button>}
           </div>
         )}
+        {mode === 'draw' && (
+          <>
+            <DrawPad color={color} padRef={padRef} onDirty={setDirty} />
+            <p className="text-xs text-neutral-500">Sign with your mouse, trackpad, finger or pen.</p>
+          </>
+        )}
+        {mode === 'type' && (
+          <>
+            <input autoFocus value={typed} onChange={e => setTyped(e.target.value)} placeholder="Type your name"
+              className="w-full rounded-md border border-neutral-700 bg-neutral-800 px-3 py-2" />
+            <div className="grid grid-cols-3 gap-2">
+              {SCRIPT_FONTS.map(f => (
+                <button key={f.label} onClick={() => setFont(f.css)}
+                  className={`truncate rounded-lg bg-white px-2 py-3 text-2xl ${font === f.css ? 'ring-2 ring-blue-500' : ''}`}
+                  style={{ fontFamily: f.css, color }}>{typed || 'Signature'}</button>
+              ))}
+            </div>
+          </>
+        )}
+        {mode === 'upload' && (
+          <label className="flex h-40 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-neutral-700 hover:border-neutral-500">
+            {uploaded ? <img src={uploaded} alt="Uploaded signature" className="max-h-32 bg-white" /> : (
+              <><Upload size={24} className="mb-2 text-neutral-500" /><span className="text-sm text-neutral-400">Upload an image of your signature</span><span className="mt-1 text-xs text-neutral-500">PNG with a transparent background works best</span></>
+            )}
+            <input type="file" accept="image/*" className="hidden" onChange={e => readUpload(e.target.files[0])} />
+          </label>
+        )}
+        {mode === 'saved' && (
+          saved.length === 0 ? <p className="py-8 text-center text-sm text-neutral-500">No saved signatures yet.</p> : (
+            <div className="grid grid-cols-2 gap-2">
+              {saved.map(s => (
+                <div key={s.id} onClick={() => onInsert(s.data)} role="button" tabIndex={0}
+                  onKeyDown={e => e.key === 'Enter' && onInsert(s.data)}
+                  className="group relative cursor-pointer rounded-lg bg-white p-3 hover:ring-2 hover:ring-blue-500">
+                  <img src={s.data} alt={s.name} className="h-14 w-full object-contain" />
+                  <button title="Delete saved signature" onClick={e => { e.stopPropagation(); deleteSignature(s.id).then(() => getAllSignatures().then(setSaved)); }}
+                    className="absolute right-1 top-1 rounded-full bg-red-600 p-0.5 text-white opacity-0 group-hover:opacity-100"><X size={12} /></button>
+                </div>
+              ))}
+            </div>
+          )
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
