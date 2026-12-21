@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import * as fabric from 'fabric';
 import { newId, cloneAnnotation } from '../lib/annotations';
 import { toFabric, fromFabric } from '../lib/fabricShapes';
+import { isTyping } from '../lib/keyboard';
 
 const DRAG_TOOLS = ['highlight', 'rect', 'ellipse', 'whiteout'];
 const STROKE_TOOLS = ['ink', 'line', 'arrow'];
@@ -10,10 +11,6 @@ const MIN_SIZE = 3;
 // Shared across pages so copy on one page can be pasted on another.
 let clipboard = [];
 
-function isTyping(e) {
-  const t = e.target;
-  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-}
 
 /**
  * The editable overlay for one page. Owns a Fabric canvas and keeps it in sync
@@ -54,7 +51,7 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
 
     const emit = (changed = [], opts = {}) => {
       for (const obj of changed) obj.ann = fromFabric(obj);
-      const list = canvas.getObjects().filter(o => o.annId && !o.pending).map(o => o.ann);
+      const list = canvas.getObjects().filter(o => o.annId && !o.pending && !o.isPreview).map(o => o.ann);
       props.current.onChange(list, opts);
     };
 
@@ -96,13 +93,20 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       return { type, points: [[start.x, start.y], [end.x, end.y]], stroke: s.line.stroke, strokeWidth: s.line.strokeWidth };
     };
 
+    // The live preview while dragging. It is never part of the model: it has
+    // no annId, and a preview that finishes building after the mouse is
+    // released is thrown away instead of being left on the canvas.
     const updatePreview = async (end) => {
-      const ann = { id: 'preview', ...draftAnnotation(drawing.type, drawing.start, end, drawing.points) };
+      const d = drawing;
+      const ann = { id: 'preview', ...draftAnnotation(d.type, d.start, end, d.points) };
       if (STROKE_TOOLS.includes(ann.type) && ann.points.length < 2) return;
-      if (drawing.preview) canvas.remove(drawing.preview);
       const obj = await toFabric(ann);
+      if (drawing !== d) return;
       obj.set({ selectable: false, evented: false });
-      drawing.preview = obj;
+      obj.annId = undefined;
+      obj.isPreview = true;
+      if (d.preview) canvas.remove(d.preview);
+      d.preview = obj;
       canvas.add(obj);
       canvas.requestRenderAll();
     };
@@ -165,7 +169,7 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       if (!drawing) return;
       const d = drawing;
       drawing = null;
-      if (d.preview) canvas.remove(d.preview);
+      canvas.getObjects().filter(o => o.isPreview).forEach(o => canvas.remove(o));
       const end = pointFrom(opt);
       const ann = { id: newId(), ...draftAnnotation(d.type, d.start, end, d.points) };
       const tooSmall = STROKE_TOOLS.includes(ann.type)
@@ -179,17 +183,24 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
 
     canvas.on('object:modified', (opt) => {
       const t = opt.target;
-      emit(t instanceof fabric.ActiveSelection ? t.getObjects() : [t]);
+      const changed = (t instanceof fabric.ActiveSelection ? t.getObjects() : [t]).filter(isLive);
+      if (changed.length) emit(changed);
     });
+
+    // Objects replaced by a model sync can still fire events (removing a text
+    // box that is being edited ends its editing session). Ignore those.
+    const isLive = obj => objects.get(obj.annId) === obj;
 
     canvas.on('text:changed', (opt) => {
       const obj = opt.target;
+      if (!isLive(obj)) return;
       obj.pending = false;
       emit([obj], { coalesce: `text:${obj.annId}` });
     });
 
     canvas.on('text:editing:exited', (opt) => {
       const obj = opt.target;
+      if (!isLive(obj)) return;
       if (!obj.text.trim()) {
         const wasPending = obj.pending;
         canvas.remove(obj);
@@ -312,8 +323,8 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
 
       for (const [id, obj] of objects) {
         if (!wanted.has(id) && !obj.pending) {
+          objects.delete(id); // first, so the removed object's events are ignored
           canvas.remove(obj);
-          objects.delete(id);
           replaced = true;
         }
       }
@@ -323,8 +334,11 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
         const obj = await toFabric(ann);
         if (!obj || canvasRef.current !== canvas) return;
         applyTool(obj, props.current.tool);
-        if (existing) canvas.remove(existing);
-        objects.set(ann.id, obj);
+        objects.set(ann.id, obj); // before removal, so the old object's exit event is ignored
+        if (existing) {
+          if (existing.isEditing) existing.exitEditing();
+          canvas.remove(existing);
+        }
         canvas.add(obj);
         replaced = true;
       }
@@ -345,10 +359,8 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
     const canvas = canvasRef.current;
     if (!canvas) return;
     const active = canvas.getActiveObject();
-    if (tool !== 'select' && !(tool === 'text' && active?.ann?.type === 'text')) {
-      if (active?.isEditing) active.exitEditing();
-      canvas.discardActiveObject();
-    }
+    if (active?.isEditing && tool !== 'text') active.exitEditing();
+    if (tool !== 'select' && !(tool === 'text' && active?.ann?.type === 'text')) canvas.discardActiveObject();
     canvas.selection = tool === 'select';
     canvas.defaultCursor = tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair';
     canvas.hoverCursor = tool === 'eraser' ? 'not-allowed' : 'move';

@@ -27,6 +27,7 @@ import { exportPdf } from './lib/exportPdf';
 import { rasterizeText } from './lib/rasterizeText';
 import { measureText, loadImageElement } from './lib/fabricShapes';
 import { pageNumberAnnotations, watermarkAnnotations } from './lib/stamps';
+import { isTyping } from './lib/keyboard';
 
 const DEFAULT_SETTINGS = {
   text: { fontFamily: 'sans', fontSize: 14, color: '#111827', bold: false, italic: false },
@@ -36,10 +37,6 @@ const DEFAULT_SETTINGS = {
   line: { stroke: '#dc2626', strokeWidth: 2 },
 };
 
-const isTyping = e => {
-  const t = e.target;
-  return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-};
 
 const baseName = name => name.replace(/\.pdf$/i, '');
 

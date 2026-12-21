@@ -123,12 +123,15 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
 }
 
 function FormField({ field, onSet }) {
+  // Local state shows the change at once; the component is keyed by the
+  // field's stored value, so it resets to the PDF's value once that updates.
   const [text, setText] = useState(field.value);
+  const [choice, setChoice] = useState(field.value);
   const commonLabel = <div className="mb-1 truncate text-xs text-neutral-400" title={field.name}>{field.name}</div>;
   if (field.type === 'checkbox') {
     return (
       <label className="flex cursor-pointer items-center gap-2 text-sm">
-        <input type="checkbox" checked={field.value} disabled={field.readOnly} onChange={e => onSet(field.name, e.target.checked)} className="h-4 w-4 accent-blue-500" />
+        <input type="checkbox" checked={choice} disabled={field.readOnly} onChange={e => { setChoice(e.target.checked); onSet(field.name, e.target.checked); }} className="h-4 w-4 accent-blue-500" />
         <span className="truncate" title={field.name}>{field.name}</span>
       </label>
     );
@@ -137,7 +140,7 @@ function FormField({ field, onSet }) {
     return (
       <label className="block">
         {commonLabel}
-        <select value={field.value} disabled={field.readOnly} onChange={e => onSet(field.name, e.target.value)}
+        <select value={choice} disabled={field.readOnly} onChange={e => { setChoice(e.target.value); onSet(field.name, e.target.value); }}
           className="w-full rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-sm">
           <option value="">—</option>
           {field.options.map(o => <option key={o} value={o}>{o}</option>)}
