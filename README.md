@@ -1,16 +1,37 @@
-# React + Vite
+# PDF Studio
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A PDF editor that runs entirely in the browser. Files are processed locally and saved in the browser's IndexedDB; nothing is uploaded.
 
-Currently, two official plugins are available:
+## What it does
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+**Annotate:** text (three font families, bold, italic, size, colour), highlight, freehand drawing, rectangle, ellipse, line, arrow, whiteout, images and signatures (draw, type or upload; saved for reuse). Select, move, resize, restyle, copy/paste (also across pages), duplicate, nudge and erase.
 
-## React Compiler
+**Pages:** rotate, delete, duplicate, insert blank pages, drag to reorder, merge with other PDFs, split by ranges, extract pages (`1-3, 5, 8-`), split every N pages, add page numbers and watermarks.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+**Forms:** fill text fields, checkboxes, dropdowns and radio groups. Values go into the PDF's own form fields, so the downloaded file stays fillable.
 
-## Expanding the ESLint configuration
+**Everywhere:** undo/redo for every change (page operations included), autosave with "continue editing" on the start screen, fit-width and keyboard/trackpad zoom, keyboard shortcuts (listed in the side panel).
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+**Download** writes every annotation into the PDF as real PDF content: vector shapes, text in standard PDF fonts, embedded images. Text the standard fonts cannot encode (emoji, CJK, Cyrillic) is embedded as an image.
+
+> Whiteout only hides content visually. The original text is still in the file, so it is not redaction.
+
+## Development
+
+```sh
+npm install
+npm run dev     # http://localhost:5173
+npm test        # unit tests (Vitest)
+npm run lint
+npm run build
+```
+
+## How it fits together
+
+- `src/lib/annotations.js`: the annotation model. One list per page, stored in view space (the page as shown at 100%, after its rotation), so annotations are independent of zoom. Includes the page operations that keep annotations attached to their page.
+- `src/lib/geometry.js`: maps view space to PDF user space for any page rotation and crop box.
+- `src/lib/exportPdf.js`: writes annotations into the PDF with pdf-lib.
+- `src/lib/pdfOps.js`: document operations on PDF bytes (rotate, reorder, merge, split, forms, ...).
+- `src/components/AnnotationLayer.jsx`: the Fabric.js canvas over each page, synced with the model by annotation id.
+- `src/hooks/useHistory.js`: undo history over `{ bytes, pages }`; every edit is a commit.
+- `src/utils/pdfUtils.js`: pdf.js rendering. pdf.js takes ownership of the buffer it is given, so it always gets a copy.
