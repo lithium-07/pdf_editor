@@ -1,13 +1,15 @@
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+import { PDFDocument, degrees } from 'pdf-lib';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 // Use local worker
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
-export async function loadPDFForRendering(arrayBuffer) {
-  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+// pdf.js transfers the buffer it is given to its worker, which detaches it and
+// leaves the caller holding an empty array. Always hand it a private copy so the
+// app's own bytes stay usable for pdf-lib and for the next render.
+export async function loadPDFForRendering(pdfBytes) {
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(pdfBytes).slice() });
   return await loadingTask.promise;
 }
 
@@ -85,7 +87,7 @@ export async function rotatePages(pdfBytes, pageRotations) {
     if (pageIndex < pages.length) {
       const page = pages[pageIndex];
       const currentRotation = page.getRotation().angle;
-      page.setRotation({ type: 'degrees', angle: (currentRotation + rotation) % 360 });
+      page.setRotation(degrees((((currentRotation + rotation) % 360) + 360) % 360));
     }
   }
   
