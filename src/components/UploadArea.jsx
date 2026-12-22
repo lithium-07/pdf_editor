@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { Upload, FileText, Clock, Trash2, AlertCircle, Loader2, PenTool, Layers, Lock } from 'lucide-react';
-
-const isPdf = file => file && (file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+import { isPdfFile, isImageFile } from '../utils/fileTypes';
 
 export default function UploadArea({ onFileSelect, recentDocuments, onLoadRecent, onDeleteRecent, error, loading }) {
   const [isDragging, setIsDragging] = useState(false);
   const [localError, setLocalError] = useState(null);
 
-  const pick = file => {
-    if (!file) return;
-    if (!isPdf(file)) { setLocalError(`${file.name} is not a PDF.`); return; }
+  // One PDF opens as is; several files, or images, are combined into one
+  // document in the order given.
+  const pick = list => {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    const bad = files.find(f => !isPdfFile(f) && !isImageFile(f));
+    if (bad) { setLocalError(`${bad.name} is not a PDF or an image.`); return; }
     setLocalError(null);
-    onFileSelect(file);
+    onFileSelect(files);
   };
 
   const formatDate = iso => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -29,16 +32,16 @@ export default function UploadArea({ onFileSelect, recentDocuments, onLoadRecent
         <label
           onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
           onDragLeave={e => { e.preventDefault(); setIsDragging(false); }}
-          onDrop={e => { e.preventDefault(); setIsDragging(false); pick(e.dataTransfer.files[0]); }}
+          onDrop={e => { e.preventDefault(); setIsDragging(false); pick(e.dataTransfer.files); }}
           className={`flex h-60 w-full cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed transition-all
             ${isDragging ? 'border-white bg-white/5' : 'border-neutral-700 hover:border-neutral-500 hover:bg-neutral-900'}`}
         >
-          <input type="file" accept=".pdf,application/pdf" onChange={e => { pick(e.target.files[0]); e.target.value = ''; }} className="hidden" />
+          <input type="file" multiple accept=".pdf,application/pdf,image/*" onChange={e => { pick(e.target.files); e.target.value = ''; }} className="hidden" />
           <div className={`mb-4 rounded-full p-4 ${isDragging ? 'bg-white/10' : 'bg-neutral-800'}`}>
             {loading ? <Loader2 size={36} className="animate-spin text-neutral-400" /> : <Upload size={36} className="text-neutral-400" />}
           </div>
           <p className="mb-1 text-lg font-medium">{loading ? 'Opening…' : 'Drop a PDF here or click to browse'}</p>
-          <p className="text-sm text-neutral-500">Your files never leave this device</p>
+          <p className="text-sm text-neutral-500">Images and several files are combined into one PDF. Your files never leave this device.</p>
         </label>
 
         {shownError && (

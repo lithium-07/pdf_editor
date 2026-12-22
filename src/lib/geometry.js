@@ -34,6 +34,22 @@ export function viewToPdf(point, box, rotation) {
   }
 }
 
+// Map a PDF user-space point to view space (the inverse of viewToPdf).
+export function pdfToView(point, box, rotation) {
+  const { x, y } = point;
+  const { x: x0, y: y0, width: w, height: h } = box;
+  switch (normalizeRotation(rotation)) {
+    case 90:
+      return { x: y - y0, y: x - x0 };
+    case 180:
+      return { x: x0 + w - x, y: y - y0 };
+    case 270:
+      return { x: y0 + h - y, y: x0 + w - x };
+    default:
+      return { x: x - x0, y: y0 + h - y };
+  }
+}
+
 // The page box pdf.js renders: the crop box clipped to the media box.
 export function visibleBox(page) {
   const crop = page.getCropBox();

@@ -6,10 +6,22 @@ import AnnotationSvg from './AnnotationSvg';
 const THUMB_WIDTH = 132;
 
 function Thumbnail({ pdfDoc, index, annotations }) {
+  const boxRef = useRef(null);
   const canvasRef = useRef(null);
   const [size, setSize] = useState(null);
+  const [seen, setSeen] = useState(false);
+
+  // Render only once the thumbnail has scrolled near the visible part of the list.
   useEffect(() => {
-    if (!pdfDoc || index >= pdfDoc.numPages) return undefined;
+    const el = boxRef.current;
+    if (!el || seen) return undefined;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) setSeen(true); }, { rootMargin: '400px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+
+  useEffect(() => {
+    if (!seen || !pdfDoc || index >= pdfDoc.numPages) return undefined;
     let cancelled = false;
     pdfDoc.getPage(index + 1).then(page => {
       if (cancelled || !canvasRef.current) return null;
@@ -18,11 +30,11 @@ function Thumbnail({ pdfDoc, index, annotations }) {
       return renderPageToCanvas(pdfDoc, index + 1, canvasRef.current, THUMB_WIDTH / vp.width);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [pdfDoc, index]);
+  }, [seen, pdfDoc, index]);
 
   const h = size ? (THUMB_WIDTH * size.height) / size.width : THUMB_WIDTH * 1.3;
   return (
-    <div className="relative bg-white" style={{ width: THUMB_WIDTH, height: h }}>
+    <div ref={boxRef} className="relative bg-white" style={{ width: THUMB_WIDTH, height: h }}>
       <canvas ref={canvasRef} className="absolute inset-0" />
       {size && <AnnotationSvg annotations={annotations} width={size.width} height={size.height} />}
     </div>

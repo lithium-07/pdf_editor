@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { Bold, Italic, Copy, Trash2, Info, ListChecks, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bold, Italic, Copy, Trash2, Info, ListChecks, SlidersHorizontal, MessageSquare } from 'lucide-react';
 import { ColorPicker, Slider, Segmented, Button } from './ui';
 import { HIGHLIGHTS } from '../lib/colors';
 import { FONT_FAMILIES } from '../lib/textLayout';
 import { TOOLS } from '../lib/tools';
+import { NOTE_COLORS } from '../lib/notes';
 
 const TYPE_LABELS = {
-  text: 'Text', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', whiteout: 'Whiteout',
-  ink: 'Drawing', line: 'Line', arrow: 'Arrow', image: 'Image',
+  text: 'Text', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', whiteout: 'Whiteout', redact: 'Redaction',
+  ink: 'Drawing', line: 'Line', arrow: 'Arrow', image: 'Image', note: 'Comment',
 };
 
 // Which settings group a tool or annotation type edits.
@@ -51,16 +52,52 @@ function Controls({ group, value, onChange }) {
   return null;
 }
 
+function NoteControls({ note, onChange }) {
+  // A new, empty note asks for its text. Focus after the click that created
+  // it has finished: the browser moves focus on mouse-down, after handlers run.
+  const boxRef = useRef(null);
+  const isNew = !note.text;
+  useEffect(() => {
+    if (!isNew) return undefined;
+    const t = setTimeout(() => boxRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [note.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="space-y-4">
+      <label className="block">
+        <div className="mb-1 text-xs text-neutral-400">Comment</div>
+        <textarea
+          ref={boxRef}
+          value={note.text}
+          rows={6}
+          placeholder="Write a comment…"
+          onChange={e => onChange({ text: e.target.value })}
+          className="w-full resize-y rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-sm"
+          aria-label="Comment"
+        />
+      </label>
+      <label className="block">
+        <div className="mb-1 text-xs text-neutral-400">Author</div>
+        <input value={note.author || ''} onChange={e => onChange({ author: e.target.value })}
+          className="w-full rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-sm" aria-label="Author" />
+      </label>
+      <ColorPicker label="Colour" colors={NOTE_COLORS} value={note.color} onChange={color => onChange({ color })} />
+    </div>
+  );
+}
+
 const HINTS = {
   select: 'Click an item to select it. Drag to move, use the handles to resize. Shift-click or drag a box to select several.',
   text: 'Click anywhere on the page to type. Click existing text to edit it.',
-  highlight: 'Drag across the text you want to highlight.',
+  note: 'Click to pin a comment to the page, then write it here. Comments are saved as standard PDF comments, so other PDF apps show them too.',
+  highlight: 'Drag across the text you want to highlight. Use search (⌘F) to highlight every occurrence of a phrase.',
   ink: 'Draw freehand on the page.',
   rect: 'Drag to draw a rectangle.',
   ellipse: 'Drag to draw an ellipse.',
   line: 'Drag to draw a line.',
   arrow: 'Drag from the tail to the point of the arrow.',
-  whiteout: 'Drag to cover part of the page with white. This only hides content visually: the original text is still in the file, so do not use it to redact sensitive information.',
+  whiteout: 'Drag to cover part of the page with white. This only hides content visually: the original text is still in the file. Use Redact for sensitive information.',
+  redact: 'Drag over anything that must not be in the file. On download, every page with a redaction is flattened to an image and the content under the boxes is permanently removed, along with that page\'s form fields and comments. Text elsewhere on those pages can no longer be selected or searched. Use search (⌘F) to redact every occurrence of a phrase.',
   signature: 'Click where the signature should go.',
   image: 'Click where the image should go.',
   eraser: 'Click or drag over items to delete them.',
@@ -74,6 +111,7 @@ const SHORTCUTS = [
   ['Arrows', 'Nudge (⇧ for 10pt)'],
   ['← →', 'Previous / next page'],
   ['⌘+ ⌘− ⌘0', 'Zoom, fit width'],
+  ['⌘F', 'Search'],
   ['⌘S', 'Save now'],
 ];
 
@@ -87,7 +125,8 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
       <div className="space-y-5">
         <div className="text-sm font-medium">{selected.length === 1 ? TYPE_LABELS[first.type] : `${selected.length} items`}</div>
         {group && <Controls group={group} value={first} onChange={patch => onUpdateSelected(patch)} />}
-        {single === 'whiteout' && <p className="text-xs leading-relaxed text-amber-300/90">{HINTS.whiteout}</p>}
+        {single === 'note' && selected.length === 1 && <NoteControls note={first} onChange={onUpdateSelected} />}
+        {(single === 'whiteout' || single === 'redact') && <p className="text-xs leading-relaxed text-amber-300/90">{HINTS[single]}</p>}
         {single === 'image' && (
           <Slider label="Opacity" value={Math.round((first.opacity ?? 1) * 100)} min={10} max={100} unit="%" onChange={v => onUpdateSelected({ opacity: v / 100 })} />
         )}
@@ -105,9 +144,25 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
     <div className="space-y-5">
       <div>
         <div className="mb-1 text-sm font-medium">{label}</div>
-        <p className={`text-xs leading-relaxed ${tool === 'whiteout' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
+        <p className={`text-xs leading-relaxed ${tool === 'whiteout' || tool === 'redact' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
       </div>
       {group && <Controls group={group} value={settings[group]} onChange={patch => onSettingsChange(group, patch)} />}
+      {tool === 'note' && (
+        <div className="space-y-4">
+          <label className="block">
+            <div className="mb-1 text-xs text-neutral-400">Your name (shown as the author)</div>
+            <input value={settings.note.author} onChange={e => onSettingsChange('note', { author: e.target.value })}
+              className="w-full rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-sm" aria-label="Your name" />
+          </label>
+          <ColorPicker label="Colour" colors={NOTE_COLORS} value={settings.note.color} onChange={color => onSettingsChange('note', { color })} />
+        </div>
+      )}
+      {tool === 'highlight' && (
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <input type="checkbox" checked={settings.highlight.snap !== false} onChange={e => onSettingsChange('highlight', { snap: e.target.checked })} className="mt-0.5 h-4 w-4 accent-blue-500" />
+          <span>Snap to text<span className="block text-xs text-neutral-500">Fit highlights to the characters you drag over, one per line. Off: highlight the exact box.</span></span>
+        </label>
+      )}
       {tool === 'select' && (
         <div>
           <div className="mb-2 text-xs uppercase tracking-wide text-neutral-500">Shortcuts</div>
@@ -161,6 +216,24 @@ function FormField({ field, onSet }) {
   );
 }
 
+function CommentsTab({ notes, onSelect, selectedIds }) {
+  if (!notes.length) return <p className="text-xs text-neutral-500">No comments yet. Use the Note tool (N) to add one.</p>;
+  return (
+    <div className="space-y-2">
+      {notes.map(n => (
+        <button key={n.id} onClick={() => onSelect(n.page, n.id)}
+          className={`block w-full rounded-md border p-2 text-left text-sm hover:border-neutral-600 ${selectedIds.includes(n.id) ? 'border-blue-500 bg-neutral-900' : 'border-neutral-800 bg-neutral-900/60'}`}>
+          <div className="mb-1 flex items-center gap-1.5 text-xs text-neutral-500">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: n.color }} />
+            Page {n.page + 1}{n.author ? ` · ${n.author}` : ''}
+          </div>
+          <div className={`line-clamp-3 whitespace-pre-wrap ${n.text ? 'text-neutral-200' : 'italic text-neutral-500'}`}>{n.text || 'Empty comment'}</div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function FormTab({ fields, onSet }) {
   return (
     <div className="space-y-3">
@@ -170,25 +243,31 @@ function FormTab({ fields, onSet }) {
   );
 }
 
+function Tab({ id, active, onClick, icon: Icon, label, count }) {
+  return (
+    <button onClick={() => onClick(id)} className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 ${active === id ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'}`}>
+      <Icon size={14} />{label}{count != null && <span className="rounded bg-neutral-800 px-1.5 text-xs">{count}</span>}
+    </button>
+  );
+}
+
 export default function SidePanel(props) {
-  const { formFields, onSetField } = props;
+  const { formFields, onSetField, notes, onSelectNote, selected } = props;
   const [tab, setTab] = useState('props');
   const hasForm = formFields.length > 0;
-  const active = hasForm ? tab : 'props';
+  const hasNotes = notes.length > 0;
+  const active = (tab === 'form' && !hasForm) || (tab === 'comments' && !hasNotes) ? 'props' : tab;
   return (
     <aside className="flex w-72 shrink-0 flex-col border-l border-neutral-800 bg-neutral-950">
       <div className="flex border-b border-neutral-800 text-sm">
-        <button onClick={() => setTab('props')} className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 ${active === 'props' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'}`}>
-          <SlidersHorizontal size={14} />Properties
-        </button>
-        {hasForm && (
-          <button onClick={() => setTab('form')} className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 ${active === 'form' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'}`}>
-            <ListChecks size={14} />Form <span className="rounded bg-neutral-800 px-1.5 text-xs">{formFields.length}</span>
-          </button>
-        )}
+        <Tab id="props" active={active} onClick={setTab} icon={SlidersHorizontal} label="Properties" />
+        {hasNotes && <Tab id="comments" active={active} onClick={setTab} icon={MessageSquare} label="Comments" count={notes.length} />}
+        {hasForm && <Tab id="form" active={active} onClick={setTab} icon={ListChecks} label="Form" count={formFields.length} />}
       </div>
       <div className="flex-1 overflow-y-auto p-4">
-        {active === 'form' ? <FormTab fields={formFields} onSet={onSetField} /> : <PropertiesTab {...props} />}
+        {active === 'form' ? <FormTab fields={formFields} onSet={onSetField} />
+          : active === 'comments' ? <CommentsTab notes={notes} onSelect={onSelectNote} selectedIds={selected.map(a => a.id)} />
+            : <PropertiesTab {...props} />}
       </div>
     </aside>
   );

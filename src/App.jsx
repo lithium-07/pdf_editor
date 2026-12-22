@@ -1,548 +1,66 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FileText, X, ChevronLeft, ChevronRight } from 'lucide-react';
-import Toolbar from './components/Toolbar';
-import { TOOLS } from './lib/tools';
-import PDFViewer from './components/PDFViewer';
-import PageThumbnails from './components/PageThumbnails';
-import SidePanel from './components/SidePanel';
-import SignatureModal from './components/SignatureModal';
-import MergeModal from './components/MergeModal';
-import SplitModal from './components/SplitModal';
-import StampModal from './components/StampModal';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import Header from './components/Header';
 import UploadArea from './components/UploadArea';
-import { Toasts } from './components/ui';
-import { useToasts } from './hooks/useToasts';
-import { useHistory } from './hooks/useHistory';
-import { usePdfDocument } from './hooks/usePdfDocument';
-import {
-  rotatePages, deletePages, reorderPages, insertBlankPage, mergePDFs, getPDFInfo, getPageViewSizes,
-  listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab,
-} from './utils/pdfUtils';
-import { saveDocument, getAllDocuments, deleteDocument, newRecordId } from './utils/storage';
-import {
-  emptyPages, newId, rotateAnnotations, deletePageAnnotations, reorderPageAnnotations,
-  duplicatePageAnnotations, insertBlankPageAnnotations,
-} from './lib/annotations';
-import { exportPdf } from './lib/exportPdf';
-import { rasterizeText } from './lib/rasterizeText';
-import { measureText, loadImageElement } from './lib/fabricShapes';
-import { pageNumberAnnotations, watermarkAnnotations } from './lib/stamps';
-import { isTyping } from './lib/keyboard';
+import { getAllDocuments, deleteDocument } from './utils/storage';
 
-const DEFAULT_SETTINGS = {
-  text: { fontFamily: 'sans', fontSize: 14, color: '#111827', bold: false, italic: false },
-  highlight: { color: '#fde047' },
-  ink: { stroke: '#2563eb', strokeWidth: 2 },
-  shape: { stroke: '#dc2626', strokeWidth: 2, fill: null },
-  line: { stroke: '#dc2626', strokeWidth: 2 },
-};
-
-
-const baseName = name => name.replace(/\.pdf$/i, '');
-
-// Load an image file as a data URL the exporter can embed (PNG or JPEG).
-async function imageFileToDataUrl(file) {
-  const src = await new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result);
-    r.onerror = reject;
-    r.readAsDataURL(file);
-  });
-  if (/^data:image\/(png|jpe?g);/i.test(src)) return src;
-  const img = await loadImageElement(src);
-  const c = document.createElement('canvas');
-  c.width = img.naturalWidth;
-  c.height = img.naturalHeight;
-  c.getContext('2d').drawImage(img, 0, 0);
-  return c.toDataURL('image/png');
-}
+// The editor (pdf.js, pdf-lib, Fabric) is most of the app's code. The start
+// screen loads without it, fetches it in the background, and shows it once
+// a document is opened.
+const loadEditor = () => import('./Editor');
+const Editor = lazy(loadEditor);
 
 export default function App() {
-  const history = useHistory(null);
-  const doc = history.present; // { bytes, pages } | null
-  const docRef = useRef(doc);
-  useLayoutEffect(() => { docRef.current = doc; }, [doc]);
-  const hasDoc = doc != null;
-
-  const [fileName, setFileName] = useState('');
-  const [documentId, setDocumentId] = useState(null);
-  const createdAtRef = useRef(null);
+  const [session, setSession] = useState(null); // { id, files } | { id, record }
   const [recentDocs, setRecentDocs] = useState([]);
-  const [loadError, setLoadError] = useState(null);
-  const [opening, setOpening] = useState(false);
-
-  const [pageIndex, setPageIndex] = useState(0);
-  const [zoom, setZoomState] = useState(1);
-  const [fitMode, setFitMode] = useState(true);
-  const [pageSize, setPageSize] = useState(null);
-  const [tool, setTool] = useState('select');
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [modal, setModal] = useState(null);
-  const [placement, setPlacement] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const [saveState, setSaveState] = useState('saved');
-  const [formFields, setFormFields] = useState([]);
-  const { toasts, notify, dismiss } = useToasts();
-
-  const layerRef = useRef(null);
-  const viewportRef = useRef(null);
-  const lastSavedRef = useRef(null);
-
-  const { doc: pdfDoc, error: renderError } = usePdfDocument(doc?.bytes);
-  const pageCount = doc?.pages.length ?? 0;
-  const page = Math.min(pageIndex, Math.max(0, pageCount - 1));
-  const pageAnnotations = doc?.pages[page];
-
-  useEffect(() => { if (renderError) notify(`Could not display this PDF: ${renderError.message}`, 'error'); }, [renderError, notify]);
+  const [error, setError] = useState(null);
 
   const refreshRecent = useCallback(() => getAllDocuments().then(setRecentDocs).catch(() => {}), []);
   useEffect(() => { refreshRecent(); }, [refreshRecent]);
 
-  // ---- zoom --------------------------------------------------------------
-  const setZoom = useCallback(z => { setFitMode(false); setZoomState(Math.min(4, Math.max(0.25, z))); }, []);
-  const fitWidth = useCallback(() => setFitMode(true), []);
-
   useEffect(() => {
-    if (!fitMode || !pageSize || !viewportRef.current) return undefined;
-    const el = viewportRef.current;
-    const fit = () => setZoomState(Math.min(4, Math.max(0.25, (el.clientWidth - 64) / pageSize.width)));
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [fitMode, pageSize, hasDoc]);
+    if (session) return undefined;
+    const idle = window.requestIdleCallback || (fn => setTimeout(fn, 1500));
+    const cancel = window.cancelIdleCallback || clearTimeout;
+    const handle = idle(() => { loadEditor().catch(() => {}); });
+    return () => cancel(handle);
+  }, [session]);
 
-  useEffect(() => {
-    const el = viewportRef.current;
-    if (!el) return undefined;
-    const onWheel = e => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      setFitMode(false);
-      setZoomState(z => Math.min(4, Math.max(0.25, z * Math.exp(-e.deltaY / 300))));
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [hasDoc]);
+  const open = what => { setError(null); setSession({ id: Date.now(), ...what }); };
+  const close = useCallback(() => { setSession(null); refreshRecent(); }, [refreshRecent]);
+  const failed = useCallback(message => { setError(message); setSession(null); refreshRecent(); }, [refreshRecent]);
 
-  // ---- form fields ---------------------------------------------------------
-  useEffect(() => {
-    if (!doc?.bytes) { setFormFields([]); return undefined; }
-    let cancelled = false;
-    listFormFields(doc.bytes).then(f => { if (!cancelled) setFormFields(f); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [doc?.bytes]);
+  if (session) {
+    return (
+      <Suspense fallback={<Loading />}>
+        <Editor key={session.id} session={session} onClose={close} onOpenError={failed} />
+      </Suspense>
+    );
+  }
 
-  // ---- persistence (autosave to IndexedDB) ----------------------------------
-  const persist = useCallback(async (state = docRef.current) => {
-    if (!state || !documentId) return;
-    await saveDocument({
-      id: documentId,
-      name: fileName,
-      size: state.bytes.length,
-      pageCount: state.pages.length,
-      data: state.bytes,
-      annotations: state.pages,
-      createdAt: createdAtRef.current,
-    });
-    lastSavedRef.current = state;
-  }, [documentId, fileName]);
-
-  useEffect(() => {
-    if (!doc || !documentId || doc === lastSavedRef.current) return undefined;
-    setSaveState('saving');
-    const t = setTimeout(() => {
-      persist(doc).then(() => setSaveState('saved')).catch(err => {
-        setSaveState('error');
-        notify(`Could not save in the browser: ${err.message}`, 'error');
-      });
-    }, 700);
-    return () => clearTimeout(t);
-  }, [doc, documentId, persist, notify]);
-
-  useEffect(() => { if (documentId) persist().catch(() => {}); }, [fileName]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const warn = e => {
-      if (docRef.current && docRef.current !== lastSavedRef.current) { e.preventDefault(); e.returnValue = ''; }
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, []);
-
-  // ---- opening and closing -------------------------------------------------
-  const openState = (state, { id, name, createdAt }) => {
-    history.reset(state);
-    lastSavedRef.current = state;
-    createdAtRef.current = createdAt;
-    setDocumentId(id);
-    setFileName(name);
-    setPageIndex(0);
-    setSelectedIds([]);
-    setTool('select');
-    setFitMode(true);
-    setSaveState('saved');
-    setLoadError(null);
-  };
-
-  const handleFileSelect = async file => {
-    setOpening(true);
-    setLoadError(null);
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const info = await getPDFInfo(bytes);
-      const record = await saveDocument({
-        id: newRecordId(), name: file.name, size: bytes.length, pageCount: info.pageCount,
-        data: bytes, annotations: emptyPages(info.pageCount),
-      });
-      openState({ bytes, pages: emptyPages(info.pageCount) }, record);
-    } catch (err) {
-      setLoadError(err.message || 'Could not open this file.');
-    } finally {
-      setOpening(false);
-    }
-  };
-
-  const handleLoadRecent = async record => {
-    try {
-      const bytes = record.data instanceof Uint8Array ? record.data : new Uint8Array(record.data);
-      const info = await getPDFInfo(bytes);
-      const pages = Array.isArray(record.annotations) && record.annotations.length === info.pageCount
-        ? record.annotations
-        : emptyPages(info.pageCount);
-      openState({ bytes, pages }, record);
-    } catch (err) {
-      setLoadError(err.message);
-    }
-  };
-
-  const handleDeleteRecent = async id => {
-    await deleteDocument(id);
-    refreshRecent();
-  };
-
-  const closeDocument = async () => {
-    try { await persist(); } catch { /* still close */ }
-    history.reset(null);
-    setDocumentId(null);
-    setFileName('');
-    setModal(null);
-    refreshRecent();
-  };
-
-  // ---- edits -----------------------------------------------------------------
-  const handleAnnotationsChange = useCallback((list, opts = {}) => {
-    history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (i === page ? list : p)) }), {
-      coalesce: opts.coalesce ? `${page}:${opts.coalesce}` : undefined,
-    });
-  }, [history, page]);
-
-  const addAnnotations = useCallback((perPage) => {
-    history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (perPage[i] ? [...p, ...[].concat(perPage[i])] : p)) }));
-  }, [history]);
-
-  const selected = useMemo(
-    () => (pageAnnotations || []).filter(a => selectedIds.includes(a.id)),
-    [pageAnnotations, selectedIds],
-  );
-
-  const updateSelected = useCallback(patch => {
-    const ids = new Set(selectedIds);
-    history.commit(d => ({
-      ...d,
-      pages: d.pages.map((p, i) => (i !== page ? p : p.map(a => {
-        if (!ids.has(a.id)) return a;
-        const next = { ...a, ...patch };
-        return next.type === 'text' ? { ...next, ...measureText(next) } : next;
-      }))),
-    }), { coalesce: `props:${[...ids].join(',')}:${Object.keys(patch).join(',')}` });
-  }, [history, page, selectedIds]);
-
-  const updateSettings = useCallback((group, patch) => {
-    setSettings(s => ({ ...s, [group]: { ...s[group], ...patch } }));
-  }, []);
-
-  // Run a document-level operation (new bytes) with a busy indicator.
-  const runOp = useCallback(async (label, fn) => {
-    const current = docRef.current;
-    if (!current || busy) return;
-    setBusy(label);
-    try {
-      const next = await fn(current);
-      if (next) history.commit(next);
-    } catch (err) {
-      console.error(err);
-      notify(err.message || 'Something went wrong', 'error');
-    } finally {
-      setBusy(null);
-    }
-  }, [busy, history, notify]);
-
-  const rotatePage = (i, delta) => runOp('Rotating…', async d => {
-    const sizes = await getPageViewSizes(d.bytes);
-    const bytes = await rotatePages(d.bytes, [{ pageIndex: i, rotation: delta }]);
-    return { bytes, pages: d.pages.map((p, j) => (j === i ? rotateAnnotations(p, sizes[i], delta) : p)) };
-  });
-
-  const deletePage = i => {
-    if (pageCount <= 1) { notify('A PDF needs at least one page.', 'error'); return; }
-    runOp('Deleting page…', async d => {
-      const bytes = await deletePages(d.bytes, [i]);
-      if (page >= i && page > 0) setPageIndex(page - 1);
-      return { bytes, pages: deletePageAnnotations(d.pages, [i]) };
-    });
-  };
-
-  const duplicatePage = i => runOp('Duplicating…', async d => {
-    const order = d.pages.flatMap((_, j) => (j === i ? [j, j] : [j]));
-    const bytes = await reorderPages(d.bytes, order);
-    setPageIndex(i + 1);
-    return { bytes, pages: duplicatePageAnnotations(d.pages, i) };
-  });
-
-  const movePage = (from, to) => runOp('Reordering…', async d => {
-    const order = d.pages.map((_, j) => j);
-    const [moved] = order.splice(from, 1);
-    order.splice(to, 0, moved);
-    const bytes = await reorderPages(d.bytes, order);
-    setPageIndex(to);
-    return { bytes, pages: reorderPageAnnotations(d.pages, order) };
-  });
-
-  const insertPage = i => runOp('Inserting page…', async d => {
-    const bytes = await insertBlankPage(d.bytes, i + 1);
-    setPageIndex(i + 1);
-    return { bytes, pages: insertBlankPageAnnotations(d.pages, i + 1) };
-  });
-
-  const mergeDocuments = items => runOp('Merging…', async d => {
-    const bytes = await mergePDFs(items.map(it => (it.current ? d.bytes : it.bytes)));
-    notify(`Merged ${items.length} files`, 'success');
-    return { bytes, pages: items.flatMap(it => (it.current ? d.pages : emptyPages(it.pages))) };
-  });
-
-  const setFormField = (name, value) => runOp('Updating form…', async d => {
-    const bytes = await setFormFieldValue(d.bytes, name, value);
-    return { ...d, bytes };
-  });
-
-  const applyStamp = async (kind, opts) => {
-    setModal(null);
-    try {
-      const sizes = await getPageViewSizes(docRef.current.bytes);
-      const anns = kind === 'numbers' ? pageNumberAnnotations(sizes, opts, measureText) : watermarkAnnotations(sizes, opts, measureText);
-      addAnnotations(anns);
-      notify(kind === 'numbers' ? 'Page numbers added. Select one to move or restyle it.' : 'Watermark added', 'success');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
-  };
-
-  // ---- placing signatures and images ---------------------------------------
-  const placeImage = useCallback(async (src, point, maxWidth) => {
-    const img = await loadImageElement(src);
-    const ratio = img.naturalHeight / img.naturalWidth;
-    const width = Math.min(maxWidth, img.naturalWidth, pageSize ? pageSize.width * 0.8 : maxWidth);
-    const height = width * ratio;
-    let x = point.x - width / 2;
-    let y = point.y - height / 2;
-    if (pageSize) {
-      x = Math.max(0, Math.min(x, pageSize.width - width));
-      y = Math.max(0, Math.min(y, pageSize.height - height));
-    }
-    addAnnotations({ [page]: { id: newId(), type: 'image', x, y, width, height, src } });
-  }, [addAnnotations, page, pageSize]);
-
-  const handlePlace = useCallback((kind, point) => {
-    if (kind === 'signature') {
-      setPlacement(point);
-      setModal('signature');
-      return;
-    }
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = async e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        await placeImage(await imageFileToDataUrl(file), point, 240);
-      } catch {
-        notify('That image could not be read.', 'error');
-      }
-    };
-    input.click();
-  }, [placeImage, notify]);
-
-  // ---- export ----------------------------------------------------------------
-  const exportBytes = useCallback(async () => {
-    layerRef.current?.finishEditing();
-    await new Promise(r => setTimeout(r, 0));
-    const d = docRef.current;
-    return exportPdf(d.bytes, d.pages, { rasterizeText });
-  }, []);
-
-  const handleDownload = async () => {
-    setBusy('Preparing download…');
-    try {
-      downloadPDF(await exportBytes(), `${baseName(fileName)}-edited.pdf`);
-    } catch (err) {
-      console.error(err);
-      notify(`Export failed: ${err.message}`, 'error');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePrint = async () => {
-    try { openPdfInNewTab(await exportBytes()); } catch (err) { notify(`Export failed: ${err.message}`, 'error'); }
-  };
-
-  // ---- keyboard --------------------------------------------------------------
-  useEffect(() => {
-    if (!doc) return undefined;
-    const onKey = e => {
-      if (modal) return;
-      const mod = e.metaKey || e.ctrlKey;
-      const key = e.key.toLowerCase();
-      if (mod && key === 's') {
-        e.preventDefault();
-        persist().then(() => { setSaveState('saved'); notify('Saved in this browser', 'success'); });
-        return;
-      }
-      if (isTyping(e)) return;
-      if (mod && key === 'z') { e.preventDefault(); (e.shiftKey ? history.redo : history.undo)(); return; }
-      if (mod && key === 'y') { e.preventDefault(); history.redo(); return; }
-      if (mod && (key === '=' || key === '+')) { e.preventDefault(); setZoom(zoom * 1.2); return; }
-      if (mod && key === '-') { e.preventDefault(); setZoom(zoom / 1.2); return; }
-      if (mod && key === '0') { e.preventDefault(); fitWidth(); return; }
-      if (mod || e.altKey) return;
-      if (e.key === 'PageDown' || (e.key === 'ArrowRight' && !selectedIds.length)) { e.preventDefault(); setPageIndex(p => Math.min(pageCount - 1, p + 1)); return; }
-      if (e.key === 'PageUp' || (e.key === 'ArrowLeft' && !selectedIds.length)) { e.preventDefault(); setPageIndex(p => Math.max(0, p - 1)); return; }
-      const t = TOOLS.find(x => x.key.toLowerCase() === key);
-      if (t) setTool(t.id);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [doc, modal, history, zoom, setZoom, fitWidth, selectedIds.length, pageCount, persist, notify]);
-
-  useEffect(() => { setSelectedIds([]); }, [page]);
-
-  // ---- render ----------------------------------------------------------------
   return (
     <div className="flex h-screen flex-col overflow-hidden">
-      <header className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded bg-white"><FileText size={16} className="text-black" /></div>
-            <span className="font-semibold">PDF Studio</span>
-          </div>
-          {doc && (
-            <>
-              <div className="h-5 w-px bg-neutral-700" />
-              <input value={fileName} onChange={e => setFileName(e.target.value)} aria-label="File name"
-                className="w-64 min-w-0 truncate rounded bg-transparent px-1.5 py-0.5 text-sm text-neutral-300 hover:bg-neutral-800 focus:bg-neutral-800 focus:outline-none" />
-              <button onClick={closeDocument} title="Close document" className="rounded p-1 hover:bg-neutral-800"><X size={14} className="text-neutral-400" /></button>
-            </>
-          )}
-        </div>
-      </header>
-
-      {doc && (
-        <Toolbar
-          tool={tool} setTool={setTool} zoom={zoom} setZoom={setZoom} fitWidth={fitWidth}
-          onUndo={history.undo} onRedo={history.redo} canUndo={history.canUndo} canRedo={history.canRedo}
-          onRotate={delta => rotatePage(page, delta)} onDeletePage={() => deletePage(page)} onInsertPage={() => insertPage(page)}
-          canDeletePage={pageCount > 1}
-          onMerge={() => setModal('merge')} onSplit={() => setModal('split')}
-          onPageNumbers={() => setModal('numbers')} onWatermark={() => setModal('watermark')}
-          onPrint={handlePrint} onDownload={handleDownload} saveState={saveState} busy={busy}
-        />
-      )}
-
+      <Header />
       <main className="flex flex-1 overflow-hidden">
-        {!doc ? (
-          <UploadArea onFileSelect={handleFileSelect} recentDocuments={recentDocs} onLoadRecent={handleLoadRecent}
-            onDeleteRecent={handleDeleteRecent} error={loadError} loading={opening} />
-        ) : (
-          <>
-            <PageThumbnails pdfDoc={pdfDoc} pages={doc.pages} currentPage={page} setCurrentPage={setPageIndex}
-              onRotatePage={rotatePage} onDeletePage={deletePage} onDuplicatePage={duplicatePage}
-              onInsertPage={insertPage} onMovePage={movePage} />
-            <div ref={viewportRef} className="flex-1 overflow-auto bg-[#1a1a1a] pb-10">
-              {/* Sticky to both edges so the page bar stays in view when a zoomed page scrolls sideways. */}
-              <div className="pointer-events-none sticky left-0 top-0 z-10 flex w-full justify-center py-3">
-              <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/95 px-1 py-1 shadow-lg backdrop-blur">
-                <button onClick={() => setPageIndex(Math.max(0, page - 1))} disabled={page <= 0} aria-label="Previous page"
-                  className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronLeft size={16} /></button>
-                <span className="flex items-center gap-1 px-1 text-sm text-neutral-400">
-                  Page
-                  <input
-                    key={page}
-                    defaultValue={page + 1}
-                    aria-label="Page number"
-                    onKeyDown={e => {
-                      if (e.key !== 'Enter') return;
-                      const n = Number(e.currentTarget.value);
-                      if (n >= 1 && n <= pageCount) setPageIndex(n - 1);
-                      e.currentTarget.blur();
-                    }}
-                    className="w-9 rounded bg-neutral-800 py-0.5 text-center text-neutral-200"
-                  />
-                  of {pageCount}
-                </span>
-                <button onClick={() => setPageIndex(Math.min(pageCount - 1, page + 1))} disabled={page >= pageCount - 1} aria-label="Next page"
-                  className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronRight size={16} /></button>
-              </div>
-              </div>
-              {/* Auto margins, not flex centring: an over-wide page must overflow to the right so it can be scrolled. */}
-              <div className="mx-auto w-fit px-8">
-              {pdfDoc && (
-                <PDFViewer
-                  ref={layerRef}
-                  pdfDoc={pdfDoc}
-                  pageIndex={page}
-                  zoom={zoom}
-                  annotations={pageAnnotations}
-                  tool={tool}
-                  settings={settings}
-                  onChange={handleAnnotationsChange}
-                  onPlace={handlePlace}
-                  onSelectionChange={setSelectedIds}
-                  onSize={setPageSize}
-                  onError={err => notify(err.message, 'error')}
-                />
-              )}
-              </div>
-            </div>
-            <SidePanel
-              tool={tool} settings={settings} onSettingsChange={updateSettings}
-              selected={selected} onUpdateSelected={updateSelected}
-              onDeleteSelected={() => layerRef.current?.deleteSelection()}
-              onDuplicateSelected={() => layerRef.current?.duplicateSelection()}
-              formFields={formFields} onSetField={setFormField}
-            />
-          </>
-        )}
-      </main>
-
-      {modal === 'signature' && (
-        <SignatureModal
-          onClose={() => { setModal(null); setPlacement(null); }}
-          onInsert={src => { setModal(null); placeImage(src, placement, 180); setPlacement(null); }}
+        <UploadArea
+          onFileSelect={files => open({ files })}
+          recentDocuments={recentDocs}
+          onLoadRecent={record => open({ record })}
+          onDeleteRecent={async id => { await deleteDocument(id); refreshRecent(); }}
+          error={error}
         />
-      )}
-      {modal === 'merge' && doc && (
-        <MergeModal currentName={fileName} currentPages={pageCount} onClose={() => setModal(null)} onMerge={mergeDocuments} notify={notify} />
-      )}
-      {modal === 'split' && doc && (
-        <SplitModal onClose={() => setModal(null)} getBytes={exportBytes} totalPages={pageCount} fileName={fileName} notify={notify} />
-      )}
-      {(modal === 'numbers' || modal === 'watermark') && (
-        <StampModal kind={modal} onClose={() => setModal(null)} onApply={opts => applyStamp(modal, opts)} />
-      )}
-      <Toasts toasts={toasts} dismiss={dismiss} />
+      </main>
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="flex h-screen flex-col overflow-hidden">
+      <Header />
+      <div className="flex flex-1 items-center justify-center gap-2 text-neutral-400" role="status">
+        <Loader2 size={20} className="animate-spin" />Opening…
+      </div>
     </div>
   );
 }

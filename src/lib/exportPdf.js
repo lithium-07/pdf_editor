@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, BlendMode, LineCapStyle, rgb, degrees } from 'pdf-lib';
 import { visibleBox, viewToPdf, normalizeRotation } from './geometry';
 import { baselineOffset, textLines } from './textLayout';
+import { writeNote } from './notes';
 
 const FONT_TABLE = {
   sans: [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.HelveticaOblique, StandardFonts.HelveticaBoldOblique],
@@ -133,6 +134,13 @@ export async function exportPdf(bytes, pages, opts = {}) {
           break;
         case 'whiteout':
           svg(rectPath(ann), { color: parseColor(ann.fill, '#ffffff') });
+          break;
+        case 'note':
+          writeNote(doc, page, ann);
+          break;
+        case 'redact':
+          // Drawn black here; applyRedactions (redact.js) then removes what is under it.
+          svg(rectPath(ann), { color: rgb(0, 0, 0) });
           break;
         case 'rect':
         case 'ellipse': {

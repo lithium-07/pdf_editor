@@ -4,6 +4,7 @@ import {
   PDFDocument, degrees, PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFOptionList,
 } from 'pdf-lib';
 import { pageViewSize, visibleBox } from './geometry';
+import { takeNotes } from './notes';
 
 export class PdfLoadError extends Error {}
 
@@ -25,6 +26,15 @@ export async function getPDFInfo(pdfBytes) {
     title: pdfDoc.getTitle(),
     author: pdfDoc.getAuthor(),
   };
+}
+
+// Move the sticky-note comments out of the PDF and into editable note
+// annotations. `notes` is one list per page, or null if there were none.
+export async function extractNotes(pdfBytes, makeId) {
+  const pdfDoc = await openPdf(pdfBytes);
+  const notes = takeNotes(pdfDoc, makeId);
+  if (!notes) return { bytes: pdfBytes, notes: null };
+  return { bytes: await pdfDoc.save(), notes };
 }
 
 export async function getPageViewSizes(pdfBytes) {
