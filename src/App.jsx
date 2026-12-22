@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FileText, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Toolbar from './components/Toolbar';
 import { TOOLS } from './lib/tools';
-import PDFViewer from './components/PDFViewer';
+import DocumentView from './components/DocumentView';
 import PageThumbnails from './components/PageThumbnails';
 import SidePanel from './components/SidePanel';
 import SignatureModal from './components/SignatureModal';
@@ -14,6 +14,7 @@ import { Toasts } from './components/ui';
 import { useToasts } from './hooks/useToasts';
 import { useHistory } from './hooks/useHistory';
 import { usePdfDocument } from './hooks/usePdfDocument';
+import { usePageSizes } from './hooks/usePageSizes';
 import {
   rotatePages, deletePages, reorderPages, insertBlankPage, mergePDFs, getPDFInfo, getPageViewSizes,
   listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab,
@@ -71,13 +72,15 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [opening, setOpening] = useState(false);
 
-  const [pageIndex, setPageIndex] = useState(0);
+  const [pageIndex, setPageIndex] = useState(0); // the page in view
+  const [activePage, setActivePage] = useState(0); // the page that owns the selection and keyboard
+  const [scrollRequest, setScrollRequest] = useState(null);
   const [zoom, setZoomState] = useState(1);
   const [fitMode, setFitMode] = useState(true);
-  const [pageSize, setPageSize] = useState(null);
   const [tool, setTool] = useState('select');
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [selection, setSelection] = useState({ page: 0, ids: [] });
+  const selectedIds = selection.ids;
   const [modal, setModal] = useState(null);
   const [placement, setPlacement] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -85,16 +88,52 @@ export default function App() {
   const [formFields, setFormFields] = useState([]);
   const { toasts, notify, dismiss } = useToasts();
 
-  const layerRef = useRef(null);
+  const layers = useRef(new Map()); // page index -> annotation layer handle (mounted pages only)
   const viewportRef = useRef(null);
   const lastSavedRef = useRef(null);
 
   const { doc: pdfDoc, error: renderError } = usePdfDocument(doc?.bytes);
+  const sizes = usePageSizes(pdfDoc);
   const pageCount = doc?.pages.length ?? 0;
   const page = Math.min(pageIndex, Math.max(0, pageCount - 1));
-  const pageAnnotations = doc?.pages[page];
+  const maxPageWidth = sizes?.length ? Math.max(...sizes.map(s => s.width)) : null;
+
+  const registerLayer = useCallback((i, handle) => {
+    if (handle) layers.current.set(i, handle); else layers.current.delete(i);
+  }, []);
+  const activeLayer = () => layers.current.get(selection.page) || layers.current.get(activePage);
+
+  // Show a page: make it current and scroll it into view.
+  const goToPage = useCallback((i, opts = {}) => {
+    setPageIndex(i);
+    setActivePage(i);
+    setScrollRequest({ page: i, ...opts, at: Date.now() + Math.random() });
+  }, []);
+
+  // Scrolling changed the page in view. The keyboard follows it unless
+  // something is selected on another page.
+  const handleCurrentPageChange = useCallback(i => {
+    setPageIndex(i);
+    setActivePage(a => (selectedIdsRef.current.length ? a : i));
+  }, []);
+  const selectedIdsRef = useRef(selectedIds);
+  useLayoutEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+
+  const handleActivate = useCallback(i => { setActivePage(i); setPageIndex(i); }, []);
+
+  // A layer reports its selection. Ignore an empty report from a page that
+  // does not hold the selection (it is just clearing its own).
+  const handleSelectionChange = useCallback((i, ids) => {
+    setSelection(s => (ids.length || s.page === i ? { page: i, ids } : s));
+  }, []);
 
   useEffect(() => { if (renderError) notify(`Could not display this PDF: ${renderError.message}`, 'error'); }, [renderError, notify]);
+  const handleRenderError = useCallback(err => notify(err.message, 'error'), [notify]);
+
+  // Test hooks for the browser tests (development builds only).
+  useEffect(() => {
+    if (import.meta.env.DEV) Object.assign(window, { __doc: doc, __zoom: zoom });
+  }, [doc, zoom]);
 
   const refreshRecent = useCallback(() => getAllDocuments().then(setRecentDocs).catch(() => {}), []);
   useEffect(() => { refreshRecent(); }, [refreshRecent]);
@@ -104,14 +143,14 @@ export default function App() {
   const fitWidth = useCallback(() => setFitMode(true), []);
 
   useEffect(() => {
-    if (!fitMode || !pageSize || !viewportRef.current) return undefined;
+    if (!fitMode || !maxPageWidth || !viewportRef.current) return undefined;
     const el = viewportRef.current;
-    const fit = () => setZoomState(Math.min(4, Math.max(0.25, (el.clientWidth - 64) / pageSize.width)));
+    const fit = () => setZoomState(Math.min(4, Math.max(0.25, (el.clientWidth - 64) / maxPageWidth)));
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fitMode, pageSize, hasDoc]);
+  }, [fitMode, maxPageWidth, hasDoc]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -179,7 +218,9 @@ export default function App() {
     setDocumentId(id);
     setFileName(name);
     setPageIndex(0);
-    setSelectedIds([]);
+    setActivePage(0);
+    setScrollRequest({ page: 0, at: Date.now() });
+    setSelection({ page: 0, ids: [] });
     setTool('select');
     setFitMode(true);
     setSaveState('saved');
@@ -232,32 +273,34 @@ export default function App() {
   };
 
   // ---- edits -----------------------------------------------------------------
-  const handleAnnotationsChange = useCallback((list, opts = {}) => {
-    history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (i === page ? list : p)) }), {
-      coalesce: opts.coalesce ? `${page}:${opts.coalesce}` : undefined,
+  const handleAnnotationsChange = useCallback((pageIdx, list, opts = {}) => {
+    history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (i === pageIdx ? list : p)) }), {
+      coalesce: opts.coalesce ? `${pageIdx}:${opts.coalesce}` : undefined,
     });
-  }, [history, page]);
+  }, [history]);
 
   const addAnnotations = useCallback((perPage) => {
     history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (perPage[i] ? [...p, ...[].concat(perPage[i])] : p)) }));
   }, [history]);
 
+  const selectionPageAnns = doc?.pages[selection.page];
   const selected = useMemo(
-    () => (pageAnnotations || []).filter(a => selectedIds.includes(a.id)),
-    [pageAnnotations, selectedIds],
+    () => (selectionPageAnns || []).filter(a => selectedIds.includes(a.id)),
+    [selectionPageAnns, selectedIds],
   );
 
   const updateSelected = useCallback(patch => {
     const ids = new Set(selectedIds);
+    const target = selection.page;
     history.commit(d => ({
       ...d,
-      pages: d.pages.map((p, i) => (i !== page ? p : p.map(a => {
+      pages: d.pages.map((p, i) => (i !== target ? p : p.map(a => {
         if (!ids.has(a.id)) return a;
         const next = { ...a, ...patch };
         return next.type === 'text' ? { ...next, ...measureText(next) } : next;
       }))),
     }), { coalesce: `props:${[...ids].join(',')}:${Object.keys(patch).join(',')}` });
-  }, [history, page, selectedIds]);
+  }, [history, selection.page, selectedIds]);
 
   const updateSettings = useCallback((group, patch) => {
     setSettings(s => ({ ...s, [group]: { ...s[group], ...patch } }));
@@ -289,7 +332,7 @@ export default function App() {
     if (pageCount <= 1) { notify('A PDF needs at least one page.', 'error'); return; }
     runOp('Deleting page…', async d => {
       const bytes = await deletePages(d.bytes, [i]);
-      if (page >= i && page > 0) setPageIndex(page - 1);
+      goToPage(Math.max(0, Math.min(i, d.pages.length - 2)));
       return { bytes, pages: deletePageAnnotations(d.pages, [i]) };
     });
   };
@@ -297,7 +340,7 @@ export default function App() {
   const duplicatePage = i => runOp('Duplicating…', async d => {
     const order = d.pages.flatMap((_, j) => (j === i ? [j, j] : [j]));
     const bytes = await reorderPages(d.bytes, order);
-    setPageIndex(i + 1);
+    goToPage(i + 1);
     return { bytes, pages: duplicatePageAnnotations(d.pages, i) };
   });
 
@@ -306,13 +349,13 @@ export default function App() {
     const [moved] = order.splice(from, 1);
     order.splice(to, 0, moved);
     const bytes = await reorderPages(d.bytes, order);
-    setPageIndex(to);
+    goToPage(to);
     return { bytes, pages: reorderPageAnnotations(d.pages, order) };
   });
 
   const insertPage = i => runOp('Inserting page…', async d => {
     const bytes = await insertBlankPage(d.bytes, i + 1);
-    setPageIndex(i + 1);
+    goToPage(i + 1);
     return { bytes, pages: insertBlankPageAnnotations(d.pages, i + 1) };
   });
 
@@ -340,7 +383,8 @@ export default function App() {
   };
 
   // ---- placing signatures and images ---------------------------------------
-  const placeImage = useCallback(async (src, point, maxWidth) => {
+  const placeImage = useCallback(async (src, point, maxWidth, target) => {
+    const pageSize = sizes?.[target];
     const img = await loadImageElement(src);
     const ratio = img.naturalHeight / img.naturalWidth;
     const width = Math.min(maxWidth, img.naturalWidth, pageSize ? pageSize.width * 0.8 : maxWidth);
@@ -351,12 +395,12 @@ export default function App() {
       x = Math.max(0, Math.min(x, pageSize.width - width));
       y = Math.max(0, Math.min(y, pageSize.height - height));
     }
-    addAnnotations({ [page]: { id: newId(), type: 'image', x, y, width, height, src } });
-  }, [addAnnotations, page, pageSize]);
+    addAnnotations({ [target]: { id: newId(), type: 'image', x, y, width, height, src } });
+  }, [addAnnotations, sizes]);
 
-  const handlePlace = useCallback((kind, point) => {
+  const handlePlace = useCallback((kind, point, target) => {
     if (kind === 'signature') {
-      setPlacement(point);
+      setPlacement({ point, page: target });
       setModal('signature');
       return;
     }
@@ -367,7 +411,7 @@ export default function App() {
       const file = e.target.files[0];
       if (!file) return;
       try {
-        await placeImage(await imageFileToDataUrl(file), point, 240);
+        await placeImage(await imageFileToDataUrl(file), point, 240, target);
       } catch {
         notify('That image could not be read.', 'error');
       }
@@ -377,7 +421,7 @@ export default function App() {
 
   // ---- export ----------------------------------------------------------------
   const exportBytes = useCallback(async () => {
-    layerRef.current?.finishEditing();
+    layers.current.forEach(l => l.finishEditing());
     await new Promise(r => setTimeout(r, 0));
     const d = docRef.current;
     return exportPdf(d.bytes, d.pages, { rasterizeText });
@@ -418,16 +462,16 @@ export default function App() {
       if (mod && key === '-') { e.preventDefault(); setZoom(zoom / 1.2); return; }
       if (mod && key === '0') { e.preventDefault(); fitWidth(); return; }
       if (mod || e.altKey) return;
-      if (e.key === 'PageDown' || (e.key === 'ArrowRight' && !selectedIds.length)) { e.preventDefault(); setPageIndex(p => Math.min(pageCount - 1, p + 1)); return; }
-      if (e.key === 'PageUp' || (e.key === 'ArrowLeft' && !selectedIds.length)) { e.preventDefault(); setPageIndex(p => Math.max(0, p - 1)); return; }
+      if (e.key === 'PageDown' || (e.key === 'ArrowRight' && !selectedIds.length)) { e.preventDefault(); goToPage(Math.min(pageCount - 1, page + 1)); return; }
+      if (e.key === 'PageUp' || (e.key === 'ArrowLeft' && !selectedIds.length)) { e.preventDefault(); goToPage(Math.max(0, page - 1)); return; }
+      if (e.key === 'Home') { e.preventDefault(); goToPage(0); return; }
+      if (e.key === 'End') { e.preventDefault(); goToPage(pageCount - 1); return; }
       const t = TOOLS.find(x => x.key.toLowerCase() === key);
       if (t) setTool(t.id);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [doc, modal, history, zoom, setZoom, fitWidth, selectedIds.length, pageCount, persist, notify]);
-
-  useEffect(() => { setSelectedIds([]); }, [page]);
+  }, [doc, modal, history, zoom, setZoom, fitWidth, selectedIds.length, page, pageCount, goToPage, persist, notify]);
 
   // ---- render ----------------------------------------------------------------
   return (
@@ -467,60 +511,59 @@ export default function App() {
             onDeleteRecent={handleDeleteRecent} error={loadError} loading={opening} />
         ) : (
           <>
-            <PageThumbnails pdfDoc={pdfDoc} pages={doc.pages} currentPage={page} setCurrentPage={setPageIndex}
+            <PageThumbnails pdfDoc={pdfDoc} pages={doc.pages} currentPage={page} setCurrentPage={goToPage}
               onRotatePage={rotatePage} onDeletePage={deletePage} onDuplicatePage={duplicatePage}
               onInsertPage={insertPage} onMovePage={movePage} />
-            <div ref={viewportRef} className="flex-1 overflow-auto bg-[#1a1a1a] pb-10">
-              {/* Sticky to both edges so the page bar stays in view when a zoomed page scrolls sideways. */}
-              <div className="pointer-events-none sticky left-0 top-0 z-10 flex w-full justify-center py-3">
-              <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/95 px-1 py-1 shadow-lg backdrop-blur">
-                <button onClick={() => setPageIndex(Math.max(0, page - 1))} disabled={page <= 0} aria-label="Previous page"
-                  className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronLeft size={16} /></button>
-                <span className="flex items-center gap-1 px-1 text-sm text-neutral-400">
-                  Page
-                  <input
-                    key={page}
-                    defaultValue={page + 1}
-                    aria-label="Page number"
-                    onKeyDown={e => {
-                      if (e.key !== 'Enter') return;
-                      const n = Number(e.currentTarget.value);
-                      if (n >= 1 && n <= pageCount) setPageIndex(n - 1);
-                      e.currentTarget.blur();
-                    }}
-                    className="w-9 rounded bg-neutral-800 py-0.5 text-center text-neutral-200"
-                  />
-                  of {pageCount}
-                </span>
-                <button onClick={() => setPageIndex(Math.min(pageCount - 1, page + 1))} disabled={page >= pageCount - 1} aria-label="Next page"
-                  className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronRight size={16} /></button>
-              </div>
-              </div>
-              {/* Auto margins, not flex centring: an over-wide page must overflow to the right so it can be scrolled. */}
-              <div className="mx-auto w-fit px-8">
-              {pdfDoc && (
-                <PDFViewer
-                  ref={layerRef}
-                  pdfDoc={pdfDoc}
-                  pageIndex={page}
-                  zoom={zoom}
-                  annotations={pageAnnotations}
-                  tool={tool}
-                  settings={settings}
-                  onChange={handleAnnotationsChange}
-                  onPlace={handlePlace}
-                  onSelectionChange={setSelectedIds}
-                  onSize={setPageSize}
-                  onError={err => notify(err.message, 'error')}
-                />
-              )}
+            <div className="relative min-w-0 flex-1">
+              <DocumentView
+                scrollRef={viewportRef}
+                pdfDoc={pdfDoc}
+                pages={doc.pages}
+                sizes={sizes}
+                zoom={zoom}
+                currentPage={page}
+                onCurrentPageChange={handleCurrentPageChange}
+                scrollRequest={scrollRequest}
+                activePage={activePage}
+                tool={tool}
+                settings={settings}
+                onActivate={handleActivate}
+                onChange={handleAnnotationsChange}
+                onPlace={handlePlace}
+                onSelectionChange={handleSelectionChange}
+                registerLayer={registerLayer}
+                onError={handleRenderError}
+              />
+              <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
+                <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/95 px-1 py-1 shadow-lg backdrop-blur">
+                  <button onClick={() => goToPage(Math.max(0, page - 1))} disabled={page <= 0} aria-label="Previous page"
+                    className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronLeft size={16} /></button>
+                  <span className="flex items-center gap-1 px-1 text-sm text-neutral-400">
+                    Page
+                    <input
+                      key={page}
+                      defaultValue={page + 1}
+                      aria-label="Page number"
+                      onKeyDown={e => {
+                        if (e.key !== 'Enter') return;
+                        const n = Number(e.currentTarget.value);
+                        if (n >= 1 && n <= pageCount) goToPage(n - 1);
+                        e.currentTarget.blur();
+                      }}
+                      className="w-9 rounded bg-neutral-800 py-0.5 text-center text-neutral-200"
+                    />
+                    of {pageCount}
+                  </span>
+                  <button onClick={() => goToPage(Math.min(pageCount - 1, page + 1))} disabled={page >= pageCount - 1} aria-label="Next page"
+                    className="rounded p-1.5 hover:bg-neutral-800 disabled:opacity-30"><ChevronRight size={16} /></button>
+                </div>
               </div>
             </div>
             <SidePanel
               tool={tool} settings={settings} onSettingsChange={updateSettings}
               selected={selected} onUpdateSelected={updateSelected}
-              onDeleteSelected={() => layerRef.current?.deleteSelection()}
-              onDuplicateSelected={() => layerRef.current?.duplicateSelection()}
+              onDeleteSelected={() => activeLayer()?.deleteSelection()}
+              onDuplicateSelected={() => activeLayer()?.duplicateSelection()}
               formFields={formFields} onSetField={setFormField}
             />
           </>
@@ -530,7 +573,7 @@ export default function App() {
       {modal === 'signature' && (
         <SignatureModal
           onClose={() => { setModal(null); setPlacement(null); }}
-          onInsert={src => { setModal(null); placeImage(src, placement, 180); setPlacement(null); }}
+          onInsert={src => { setModal(null); placeImage(src, placement.point, 180, placement.page); setPlacement(null); }}
         />
       )}
       {modal === 'merge' && doc && (

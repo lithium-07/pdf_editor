@@ -18,16 +18,16 @@ let clipboard = [];
  * through `onChange(nextList, { coalesce })`.
  */
 const AnnotationLayer = forwardRef(function AnnotationLayer(
-  { size, zoom, annotations, tool, settings, onChange, onPlace, onSelectionChange },
+  { size, zoom, annotations, tool, settings, active, textSource, onActivate, onChange, onPlace, onSelectionChange },
   ref,
 ) {
   const hostRef = useRef(null);
   const canvasRef = useRef(null);
   const objectsRef = useRef(new Map()); // annotation id -> fabric object
   const syncChain = useRef(Promise.resolve());
-  const props = useRef({ annotations, tool, settings, onChange, onPlace, onSelectionChange, zoom });
+  const props = useRef({ annotations, tool, settings, active, textSource, onActivate, onChange, onPlace, onSelectionChange, zoom });
   useLayoutEffect(() => {
-    props.current = { annotations, tool, settings, onChange, onPlace, onSelectionChange, zoom };
+    props.current = { annotations, tool, settings, active, textSource, onActivate, onChange, onPlace, onSelectionChange, zoom };
   });
 
   // ---- canvas lifecycle --------------------------------------------------
@@ -122,6 +122,10 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       obj.enterEditing();
       canvas.requestRenderAll();
     };
+
+    // Every page has its own layer; the one last pressed owns the selection
+    // and the keyboard.
+    canvas.on('mouse:down:before', () => props.current.onActivate?.());
 
     canvas.on('mouse:down', async (opt) => {
       const { tool } = props.current;
@@ -242,7 +246,7 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
     };
 
     const onKeyDown = (e) => {
-      if (isTyping(e)) return;
+      if (!props.current.active || isTyping(e)) return;
       const active = canvas.getActiveObjects();
       if (active.some(o => o.isEditing)) return;
       const mod = e.metaKey || e.ctrlKey;
@@ -353,6 +357,18 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       canvas.requestRenderAll();
     }).catch(err => console.error('Annotation sync failed', err));
   }, [annotations]);
+
+  // ---- another page took over ---------------------------------------------
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || active) return;
+    const current = canvas.getActiveObject();
+    if (current?.isEditing) current.exitEditing();
+    if (current) {
+      canvas.discardActiveObject();
+      canvas.requestRenderAll();
+    }
+  }, [active]);
 
   // ---- tool ----------------------------------------------------------------
   useEffect(() => {
