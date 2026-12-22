@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   RotateCw, RotateCcw, Trash2, Download, FilePlus, Scissors, ZoomIn, ZoomOut, Undo2, Redo2,
-  FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2,
+  FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2, Search,
 } from 'lucide-react';
 import { TOOLS } from '../lib/tools';
 
@@ -57,7 +57,7 @@ function Menu({ label, icon: Icon, items }) {
 export default function Toolbar({
   tool, setTool, zoom, setZoom, fitWidth, onUndo, onRedo, canUndo, canRedo,
   onRotate, onDeletePage, onInsertPage, canDeletePage,
-  onMerge, onSplit, onPageNumbers, onWatermark, onPrint, onDownload, saveState, busy,
+  onMerge, onSplit, onPageNumbers, onWatermark, onPrint, onDownload, saveState, busy, onSearch,
 }) {
   const zoomLabel = `${Math.round(zoom * 100)}%`;
   return (
@@ -87,6 +87,8 @@ export default function Toolbar({
       </select>
       <IconButton icon={ZoomIn} label="Zoom in" shortcut="⌘+" onClick={() => setZoom(Math.min(4, zoom * 1.2))} />
       <IconButton icon={Maximize2} label="Fit width" shortcut="⌘0" onClick={fitWidth} />
+      <Divider />
+      <IconButton icon={Search} label="Search" shortcut="⌘F" onClick={onSearch} />
 
       <div className="ml-auto flex items-center gap-1 pl-2">
         <span className="flex items-center gap-1 whitespace-nowrap px-2 text-xs text-neutral-500" aria-live="polite">

@@ -54,7 +54,7 @@ function Controls({ group, value, onChange }) {
 const HINTS = {
   select: 'Click an item to select it. Drag to move, use the handles to resize. Shift-click or drag a box to select several.',
   text: 'Click anywhere on the page to type. Click existing text to edit it.',
-  highlight: 'Drag across the text you want to highlight.',
+  highlight: 'Drag across the text you want to highlight. Use search (⌘F) to highlight every occurrence of a phrase.',
   ink: 'Draw freehand on the page.',
   rect: 'Drag to draw a rectangle.',
   ellipse: 'Drag to draw an ellipse.',
@@ -74,6 +74,7 @@ const SHORTCUTS = [
   ['Arrows', 'Nudge (⇧ for 10pt)'],
   ['← →', 'Previous / next page'],
   ['⌘+ ⌘− ⌘0', 'Zoom, fit width'],
+  ['⌘F', 'Search'],
   ['⌘S', 'Save now'],
 ];
 
@@ -108,6 +109,12 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
         <p className={`text-xs leading-relaxed ${tool === 'whiteout' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
       </div>
       {group && <Controls group={group} value={settings[group]} onChange={patch => onSettingsChange(group, patch)} />}
+      {tool === 'highlight' && (
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <input type="checkbox" checked={settings.highlight.snap !== false} onChange={e => onSettingsChange('highlight', { snap: e.target.checked })} className="mt-0.5 h-4 w-4 accent-blue-500" />
+          <span>Snap to text<span className="block text-xs text-neutral-500">Fit highlights to the characters you drag over, one per line. Off: highlight the exact box.</span></span>
+        </label>
+      )}
       {tool === 'select' && (
         <div>
           <div className="mb-2 text-xs uppercase tracking-wide text-neutral-500">Shortcuts</div>

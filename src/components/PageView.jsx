@@ -9,7 +9,7 @@ import AnnotationLayer from './AnnotationLayer';
  * long document only keeps a few canvases alive.
  */
 const PageView = memo(function PageView({
-  pdfDoc, index, size, zoom, near, annotations, tool, settings, active, textSource,
+  pdfDoc, index, size, zoom, near, annotations, tool, settings, active, textSource, ensureText,
   onActivate, onChange, onPlace, onSelectionChange, registerLayer, onError, children,
 }) {
   const canvasRef = useRef(null);
@@ -20,6 +20,10 @@ const PageView = memo(function PageView({
       if (err?.name !== 'RenderingCancelledException') onError?.(err);
     });
   }, [near, pdfDoc, index, zoom, onError]);
+
+  // Highlights snap to text, so load this page's text while that tool is out.
+  const wantsText = near && tool === 'highlight' && settings.highlight.snap !== false;
+  useEffect(() => { if (wantsText) ensureText?.(index); }, [wantsText, ensureText, index]);
 
   const width = Math.round(size.width * zoom);
   const height = Math.round(size.height * zoom);

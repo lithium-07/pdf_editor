@@ -10,11 +10,15 @@ import MergeModal from './components/MergeModal';
 import SplitModal from './components/SplitModal';
 import StampModal from './components/StampModal';
 import UploadArea from './components/UploadArea';
+import SearchBar, { SearchHighlights } from './components/SearchBar';
 import { Toasts } from './components/ui';
 import { useToasts } from './hooks/useToasts';
 import { useHistory } from './hooks/useHistory';
 import { usePdfDocument } from './hooks/usePdfDocument';
 import { usePageSizes } from './hooks/usePageSizes';
+import { useTextIndex } from './hooks/useTextIndex';
+import { useSearch } from './hooks/useSearch';
+import { padRect } from './lib/textIndex';
 import {
   rotatePages, deletePages, reorderPages, insertBlankPage, mergePDFs, getPDFInfo, getPageViewSizes,
   listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab,
@@ -32,7 +36,7 @@ import { isTyping } from './lib/keyboard';
 
 const DEFAULT_SETTINGS = {
   text: { fontFamily: 'sans', fontSize: 14, color: '#111827', bold: false, italic: false },
-  highlight: { color: '#fde047' },
+  highlight: { color: '#fde047', snap: true },
   ink: { stroke: '#2563eb', strokeWidth: 2 },
   shape: { stroke: '#dc2626', strokeWidth: 2, fill: null },
   line: { stroke: '#dc2626', strokeWidth: 2 },
@@ -86,6 +90,8 @@ export default function App() {
   const [busy, setBusy] = useState(null);
   const [saveState, setSaveState] = useState('saved');
   const [formFields, setFormFields] = useState([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocus, setSearchFocus] = useState(0);
   const { toasts, notify, dismiss } = useToasts();
 
   const layers = useRef(new Map()); // page index -> annotation layer handle (mounted pages only)
@@ -94,6 +100,7 @@ export default function App() {
 
   const { doc: pdfDoc, error: renderError } = usePdfDocument(doc?.bytes);
   const sizes = usePageSizes(pdfDoc);
+  const textIndex = useTextIndex(pdfDoc);
   const pageCount = doc?.pages.length ?? 0;
   const page = Math.min(pageIndex, Math.max(0, pageCount - 1));
   const maxPageWidth = sizes?.length ? Math.max(...sizes.map(s => s.width)) : null;
@@ -118,6 +125,18 @@ export default function App() {
   }, []);
   const selectedIdsRef = useRef(selectedIds);
   useLayoutEffect(() => { selectedIdsRef.current = selectedIds; }, [selectedIds]);
+
+  // ---- search ----------------------------------------------------------------
+  const showMatch = useCallback(m => {
+    const r = m.rects[0];
+    goToPage(m.page, r ? { y: r.y, x: r.x, ifNeeded: true } : {});
+  }, [goToPage]);
+  const search = useSearch(pdfDoc, { onFirstMatch: showMatch });
+  const goToMatch = i => {
+    search.setCurrent(i);
+    if (search.matches[i]) showMatch(search.matches[i]);
+  };
+  const openSearch = useCallback(() => { setSearchOpen(true); setSearchFocus(n => n + 1); }, []);
 
   const handleActivate = useCallback(i => { setActivePage(i); setPageIndex(i); }, []);
 
@@ -282,6 +301,20 @@ export default function App() {
   const addAnnotations = useCallback((perPage) => {
     history.commit(d => ({ ...d, pages: d.pages.map((p, i) => (perPage[i] ? [...p, ...[].concat(perPage[i])] : p)) }));
   }, [history]);
+
+  // Turn every search match into annotations of one kind (one per line).
+  const markAllMatches = (make, message) => {
+    const perPage = {};
+    for (const m of search.matches) {
+      for (const r of m.rects) (perPage[m.page] ??= []).push({ id: newId(), ...make(padRect(r)) });
+    }
+    addAnnotations(perPage);
+    notify(message(search.matches.length), 'success');
+  };
+  const highlightAllMatches = () => markAllMatches(
+    r => ({ type: 'highlight', ...r, color: settings.highlight.color, opacity: 0.4 }),
+    n => `Highlighted ${n} match${n === 1 ? '' : 'es'}`,
+  );
 
   const selectionPageAnns = doc?.pages[selection.page];
   const selected = useMemo(
@@ -455,6 +488,7 @@ export default function App() {
         persist().then(() => { setSaveState('saved'); notify('Saved in this browser', 'success'); });
         return;
       }
+      if (mod && key === 'f') { e.preventDefault(); openSearch(); return; }
       if (isTyping(e)) return;
       if (mod && key === 'z') { e.preventDefault(); (e.shiftKey ? history.redo : history.undo)(); return; }
       if (mod && key === 'y') { e.preventDefault(); history.redo(); return; }
@@ -471,7 +505,7 @@ export default function App() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [doc, modal, history, zoom, setZoom, fitWidth, selectedIds.length, page, pageCount, goToPage, persist, notify]);
+  }, [doc, modal, history, zoom, setZoom, fitWidth, selectedIds.length, page, pageCount, goToPage, persist, notify, openSearch]);
 
   // ---- render ----------------------------------------------------------------
   return (
@@ -501,7 +535,7 @@ export default function App() {
           canDeletePage={pageCount > 1}
           onMerge={() => setModal('merge')} onSplit={() => setModal('split')}
           onPageNumbers={() => setModal('numbers')} onWatermark={() => setModal('watermark')}
-          onPrint={handlePrint} onDownload={handleDownload} saveState={saveState} busy={busy}
+          onPrint={handlePrint} onDownload={handleDownload} saveState={saveState} busy={busy} onSearch={openSearch}
         />
       )}
 
@@ -533,7 +567,17 @@ export default function App() {
                 onSelectionChange={handleSelectionChange}
                 registerLayer={registerLayer}
                 onError={handleRenderError}
+                textPages={textIndex.pages}
+                ensureText={textIndex.ensure}
+                renderOverlay={searchOpen ? i => {
+                  const hits = search.byPage.get(i);
+                  return hits ? <SearchHighlights matches={hits} current={search.current} zoom={zoom} /> : null;
+                } : undefined}
               />
+              {searchOpen && (
+                <SearchBar search={search} focusKey={searchFocus} pageCount={pageCount} onGo={goToMatch}
+                  onClose={() => setSearchOpen(false)} onHighlightAll={highlightAllMatches} />
+              )}
               <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
                 <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/95 px-1 py-1 shadow-lg backdrop-blur">
                   <button onClick={() => goToPage(Math.max(0, page - 1))} disabled={page <= 0} aria-label="Previous page"

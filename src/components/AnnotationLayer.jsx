@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import * as fabric from 'fabric';
 import { newId, cloneAnnotation } from '../lib/annotations';
 import { toFabric, fromFabric } from '../lib/fabricShapes';
+import { rectsInBox, padRect } from '../lib/textIndex';
 import { isTyping } from '../lib/keyboard';
 
 const DRAG_TOOLS = ['highlight', 'rect', 'ellipse', 'whiteout'];
@@ -176,6 +177,18 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       canvas.getObjects().filter(o => o.isPreview).forEach(o => canvas.remove(o));
       const end = pointFrom(opt);
       const ann = { id: newId(), ...draftAnnotation(d.type, d.start, end, d.points) };
+      // A highlight dragged over text becomes one highlight per line, fitted
+      // to the characters it covers. A thin drag along a line is enough.
+      const { textSource, settings } = props.current;
+      if (ann.type === 'highlight' && textSource && settings.highlight.snap !== false && ann.width >= MIN_SIZE) {
+        const rects = rectsInBox(textSource, ann);
+        if (rects.length) {
+          for (const r of rects) await addAnnotation({ ...ann, id: newId(), ...padRect(r) });
+          emit();
+          canvas.requestRenderAll();
+          return;
+        }
+      }
       const tooSmall = STROKE_TOOLS.includes(ann.type)
         ? (ann.type === 'ink' ? ann.points.length < 2 : Math.hypot(end.x - d.start.x, end.y - d.start.y) < MIN_SIZE)
         : ann.width < MIN_SIZE || ann.height < MIN_SIZE;
