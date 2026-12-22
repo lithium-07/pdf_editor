@@ -3,6 +3,8 @@ import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { buildPageText, findInText, rectsForRange, rectsInBox, mergeLineRects } from './textIndex';
 
+const STANDARD_FONTS = new URL('../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url).pathname;
+
 let helvetica;
 async function pageText(build) {
   const doc = await PDFDocument.create();
@@ -10,7 +12,7 @@ async function pageText(build) {
   helvetica = font;
   build(doc, font);
   const bytes = await doc.save();
-  const pdf = await pdfjs.getDocument({ data: bytes, verbosity: 0 }).promise;
+  const pdf = await pdfjs.getDocument({ data: bytes, verbosity: 0, standardFontDataUrl: STANDARD_FONTS }).promise;
   const out = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);

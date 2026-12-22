@@ -9,7 +9,7 @@ import AnnotationLayer from './AnnotationLayer';
  * long document only keeps a few canvases alive.
  */
 const PageView = memo(function PageView({
-  pdfDoc, index, size, zoom, near, annotations, tool, settings, active, textSource, ensureText,
+  pdfDoc, index, size, zoom, near, annotations, tool, settings, active, textSource, ensureText, selectRequest,
   onActivate, onChange, onPlace, onSelectionChange, registerLayer, onError, children,
 }) {
   const canvasRef = useRef(null);
@@ -43,6 +43,7 @@ const PageView = memo(function PageView({
             settings={settings}
             active={active}
             textSource={textSource}
+            selectRequest={selectRequest}
             onActivate={() => onActivate(index)}
             onChange={(list, opts) => onChange(index, list, opts)}
             onPlace={(kind, point) => onPlace(kind, point, index)}

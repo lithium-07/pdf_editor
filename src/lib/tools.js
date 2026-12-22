@@ -1,11 +1,12 @@
 import {
-  MousePointer2, Type, Highlighter, Pencil, Square, Circle, Minus, MoveUpRight, RectangleHorizontal, PenTool, Image, Eraser, EyeOff,
+  MousePointer2, Type, Highlighter, Pencil, Square, Circle, Minus, MoveUpRight, RectangleHorizontal, PenTool, Image, Eraser, EyeOff, StickyNote,
 } from 'lucide-react';
 
 // Annotation tools, in toolbar order, with their single-key shortcuts.
 export const TOOLS = [
   { id: 'select', icon: MousePointer2, label: 'Select', key: 'V' },
   { id: 'text', icon: Type, label: 'Text', key: 'T' },
+  { id: 'note', icon: StickyNote, label: 'Note', key: 'N' },
   { id: 'highlight', icon: Highlighter, label: 'Highlight', key: 'H' },
   { id: 'ink', icon: Pencil, label: 'Draw', key: 'P' },
   { id: 'rect', icon: Square, label: 'Rectangle', key: 'R' },

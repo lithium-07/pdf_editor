@@ -21,9 +21,10 @@ import { useSearch } from './hooks/useSearch';
 import { padRect } from './lib/textIndex';
 import {
   rotatePages, deletePages, reorderPages, insertBlankPage, mergePDFs, getPDFInfo, getPageViewSizes,
-  listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab, loadPDFForRendering, renderRedactedPage,
+  listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab, loadPDFForRendering, renderRedactedPage, extractNotes,
 } from './utils/pdfUtils';
 import { applyRedactions, hasRedactions } from './lib/redact';
+import { NOTE_COLORS } from './lib/notes';
 import { saveDocument, getAllDocuments, deleteDocument, newRecordId } from './utils/storage';
 import {
   emptyPages, newId, rotateAnnotations, deletePageAnnotations, reorderPageAnnotations,
@@ -41,6 +42,14 @@ const DEFAULT_SETTINGS = {
   ink: { stroke: '#2563eb', strokeWidth: 2 },
   shape: { stroke: '#dc2626', strokeWidth: 2, fill: null },
   line: { stroke: '#dc2626', strokeWidth: 2 },
+  note: { color: NOTE_COLORS[0], author: '' },
+};
+
+const AUTHOR_KEY = 'pdfstudio.author';
+const initialSettings = () => {
+  let author = '';
+  try { author = localStorage.getItem(AUTHOR_KEY) || ''; } catch { /* storage blocked */ }
+  return { ...DEFAULT_SETTINGS, note: { ...DEFAULT_SETTINGS.note, author } };
 };
 
 
@@ -83,7 +92,8 @@ export default function App() {
   const [zoom, setZoomState] = useState(1);
   const [fitMode, setFitMode] = useState(true);
   const [tool, setTool] = useState('select');
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState(initialSettings);
+  const [selectRequest, setSelectRequest] = useState(null);
   const [selection, setSelection] = useState({ page: 0, ids: [] });
   const selectedIds = selection.ids;
   const [modal, setModal] = useState(null);
@@ -139,7 +149,7 @@ export default function App() {
   };
   const openSearch = useCallback(() => { setSearchOpen(true); setSearchFocus(n => n + 1); }, []);
 
-  const handleActivate = useCallback(i => { setActivePage(i); setPageIndex(i); }, []);
+  const handleActivate = useCallback(i => { setActivePage(i); setPageIndex(i); setSelectRequest(null); }, []);
 
   // A layer reports its selection. Ignore an empty report from a page that
   // does not hold the selection (it is just clearing its own).
@@ -251,13 +261,16 @@ export default function App() {
     setOpening(true);
     setLoadError(null);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const info = await getPDFInfo(bytes);
+      const raw = new Uint8Array(await file.arrayBuffer());
+      const info = await getPDFInfo(raw);
+      // Comments already in the PDF become editable notes.
+      const { bytes, notes: found } = await extractNotes(raw, newId);
+      const pages = found || emptyPages(info.pageCount);
       const record = await saveDocument({
         id: newRecordId(), name: file.name, size: bytes.length, pageCount: info.pageCount,
-        data: bytes, annotations: emptyPages(info.pageCount),
+        data: bytes, annotations: pages,
       });
-      openState({ bytes, pages: emptyPages(info.pageCount) }, record);
+      openState({ bytes, pages }, record);
     } catch (err) {
       setLoadError(err.message || 'Could not open this file.');
     } finally {
@@ -341,7 +354,21 @@ export default function App() {
 
   const updateSettings = useCallback((group, patch) => {
     setSettings(s => ({ ...s, [group]: { ...s[group], ...patch } }));
+    if (group === 'note' && 'author' in patch) {
+      try { localStorage.setItem(AUTHOR_KEY, patch.author); } catch { /* storage blocked */ }
+    }
   }, []);
+
+  // ---- comments ------------------------------------------------------------
+  const notes = useMemo(
+    () => (doc?.pages || []).flatMap((list, i) => list.filter(a => a.type === 'note').map(a => ({ ...a, page: i }))),
+    [doc?.pages],
+  );
+  const selectNote = useCallback((pageIdx, id) => {
+    const note = docRef.current?.pages[pageIdx]?.find(a => a.id === id);
+    goToPage(pageIdx, note ? { y: note.y, x: note.x, ifNeeded: true } : {});
+    setSelectRequest({ page: pageIdx, ids: [id], at: Date.now() });
+  }, [goToPage]);
 
   // Run a document-level operation (new bytes) with a busy indicator.
   const runOp = useCallback(async (label, fn) => {
@@ -397,9 +424,15 @@ export default function App() {
   });
 
   const mergeDocuments = items => runOp('Merging…', async d => {
-    const bytes = await mergePDFs(items.map(it => (it.current ? d.bytes : it.bytes)));
+    const parts = [];
+    for (const it of items) {
+      if (it.current) { parts.push({ bytes: d.bytes, pages: d.pages }); continue; }
+      const { bytes, notes: found } = await extractNotes(it.bytes, newId);
+      parts.push({ bytes, pages: found || emptyPages(it.pages) });
+    }
+    const bytes = await mergePDFs(parts.map(p => p.bytes));
     notify(`Merged ${items.length} files`, 'success');
-    return { bytes, pages: items.flatMap(it => (it.current ? d.pages : emptyPages(it.pages))) };
+    return { bytes, pages: parts.flatMap(p => p.pages) };
   });
 
   const setFormField = (name, value) => runOp('Updating form…', async d => {
@@ -589,6 +622,7 @@ export default function App() {
                 registerLayer={registerLayer}
                 onError={handleRenderError}
                 textPages={textIndex.pages}
+                selectRequest={selectRequest}
                 ensureText={textIndex.ensure}
                 renderOverlay={searchOpen ? i => {
                   const hits = search.byPage.get(i);
@@ -630,6 +664,7 @@ export default function App() {
               onDeleteSelected={() => activeLayer()?.deleteSelection()}
               onDuplicateSelected={() => activeLayer()?.duplicateSelection()}
               formFields={formFields} onSetField={setFormField}
+              notes={notes} onSelectNote={selectNote}
             />
           </>
         )}

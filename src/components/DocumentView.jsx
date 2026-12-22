@@ -11,7 +11,7 @@ const PAD_TOP = 24; // matches py-6
  * keeps the view anchored on the same spot when the zoom changes.
  */
 export default function DocumentView({
-  scrollRef, pdfDoc, pages, sizes, zoom, currentPage, onCurrentPageChange, scrollRequest, renderOverlay, activePage, textPages, ...pageProps
+  scrollRef, pdfDoc, pages, sizes, zoom, currentPage, onCurrentPageChange, scrollRequest, renderOverlay, activePage, textPages, selectRequest, ...pageProps
 }) {
   const pageEls = useRef([]);
   const observer = useRef(null);
@@ -145,6 +145,7 @@ export default function DocumentView({
               annotations={annotations}
               active={activePage === i}
               textSource={textPages?.[i]}
+              selectRequest={selectRequest?.page === i ? selectRequest : null}
             >
               {renderOverlay?.(i, sizeOf(i))}
             </PageView>

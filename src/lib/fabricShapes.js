@@ -5,6 +5,7 @@ import * as fabric from 'fabric';
 import { bounds, POINT_TYPES } from './annotations';
 import { arrowPath, polylinePath } from './exportPdf';
 import { FONT_FAMILIES, LINE_HEIGHT } from './textLayout';
+import { noteIconSrc, NOTE_SIZE } from './notes';
 
 const imageCache = new Map();
 export function loadImageElement(src) {
@@ -115,6 +116,20 @@ export async function toFabric(ann) {
       obj.setCoords();
       obj.basePoints = ann.points;
       obj.baseBounds = b;
+      return finish(obj, ann);
+    }
+    case 'note': {
+      // A fixed-size icon: it can be moved, not resized.
+      const el = await loadImageElement(noteIconSrc(ann.color));
+      const obj = new fabric.FabricImage(el, {
+        ...common, ...centre,
+        scaleX: NOTE_SIZE / el.naturalWidth,
+        scaleY: NOTE_SIZE / el.naturalHeight,
+        lockScalingX: true,
+        lockScalingY: true,
+        hasControls: false,
+        padding: 3,
+      });
       return finish(obj, ann);
     }
     case 'image': {

@@ -3,6 +3,7 @@ import * as fabric from 'fabric';
 import { newId, cloneAnnotation } from '../lib/annotations';
 import { toFabric, fromFabric } from '../lib/fabricShapes';
 import { rectsInBox, padRect } from '../lib/textIndex';
+import { NOTE_SIZE } from '../lib/notes';
 import { isTyping } from '../lib/keyboard';
 
 const DRAG_TOOLS = ['highlight', 'rect', 'ellipse', 'whiteout', 'redact'];
@@ -19,7 +20,7 @@ let clipboard = [];
  * through `onChange(nextList, { coalesce })`.
  */
 const AnnotationLayer = forwardRef(function AnnotationLayer(
-  { size, zoom, annotations, tool, settings, active, textSource, onActivate, onChange, onPlace, onSelectionChange },
+  { size, zoom, annotations, tool, settings, active, textSource, selectRequest, onActivate, onChange, onPlace, onSelectionChange },
   ref,
 ) {
   const hostRef = useRef(null);
@@ -147,6 +148,20 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
         }
         if (canvas.getActiveObject()?.isEditing) return; // first click just ends editing
         await startText(p);
+        return;
+      }
+      if (tool === 'note') {
+        if (target?.ann?.type === 'note') return; // picked an existing note
+        const s = props.current.settings.note;
+        const ann = {
+          id: newId(), type: 'note', x: p.x - NOTE_SIZE / 2, y: p.y - NOTE_SIZE / 2, width: NOTE_SIZE, height: NOTE_SIZE,
+          text: '', color: s.color, author: s.author || '', date: Date.now(),
+        };
+        const obj = await addAnnotation(ann);
+        emit();
+        canvas.setActiveObject(obj);
+        reportSelection();
+        canvas.requestRenderAll();
         return;
       }
       if (tool === 'signature' || tool === 'image') {
@@ -362,8 +377,9 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       }
       list.forEach((ann, i) => canvas.moveObjectTo(objects.get(ann.id), i));
 
-      if (replaced && selected.size && props.current.tool === 'select') {
+      if (replaced && selected.size) {
         const objs = [...selected].map(id => objects.get(id)).filter(Boolean);
+        if (!objs.every(o => o.selectable)) { canvas.requestRenderAll(); return; }
         canvas.discardActiveObject();
         if (objs.length === 1) canvas.setActiveObject(objs[0]);
         else if (objs.length > 1) canvas.setActiveObject(new fabric.ActiveSelection(objs, { canvas }));
@@ -371,6 +387,22 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       canvas.requestRenderAll();
     }).catch(err => console.error('Annotation sync failed', err));
   }, [annotations]);
+
+  // ---- select on request (e.g. a comment picked in the side panel) ----------
+  useEffect(() => {
+    if (!selectRequest) return;
+    syncChain.current = syncChain.current.then(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const objs = selectRequest.ids.map(id => objectsRef.current.get(id)).filter(Boolean);
+      if (!objs.length) return;
+      objs.forEach(o => { o.selectable = true; });
+      canvas.discardActiveObject();
+      canvas.setActiveObject(objs.length === 1 ? objs[0] : new fabric.ActiveSelection(objs, { canvas }));
+      canvas.requestRenderAll();
+      props.current.onSelectionChange(objs.map(o => o.annId));
+    });
+  }, [selectRequest]);
 
   // ---- another page took over ---------------------------------------------
   useEffect(() => {
@@ -390,7 +422,7 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
     if (!canvas) return;
     const active = canvas.getActiveObject();
     if (active?.isEditing && tool !== 'text') active.exitEditing();
-    if (tool !== 'select' && !(tool === 'text' && active?.ann?.type === 'text')) canvas.discardActiveObject();
+    if (tool !== 'select' && !(tool === 'text' && active?.ann?.type === 'text') && !(tool === 'note' && active?.ann?.type === 'note')) canvas.discardActiveObject();
     canvas.selection = tool === 'select';
     canvas.defaultCursor = tool === 'select' ? 'default' : tool === 'text' ? 'text' : 'crosshair';
     canvas.hoverCursor = tool === 'eraser' ? 'not-allowed' : 'move';
@@ -403,7 +435,8 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
 
 function applyTool(obj, tool) {
   const isText = obj.ann?.type === 'text';
-  const interactive = tool === 'select' || (tool === 'text' && isText);
+  const isNote = obj.ann?.type === 'note';
+  const interactive = tool === 'select' || (tool === 'text' && isText) || (tool === 'note' && isNote);
   obj.selectable = interactive;
   obj.evented = interactive || tool === 'eraser';
   obj.hoverCursor = tool === 'eraser' ? 'not-allowed' : tool === 'text' && isText ? 'text' : 'move';

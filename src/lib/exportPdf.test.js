@@ -5,6 +5,8 @@ import { exportPdf } from './exportPdf';
 import { viewToPdf, visibleBox, pageViewSize } from './geometry';
 import { baselineOffset } from './textLayout';
 
+const STANDARD_FONTS = new URL('../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url).pathname;
+
 const ROTATIONS = [0, 90, 180, 270];
 // 1x1 red PNG
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -22,7 +24,7 @@ beforeAll(async () => {
 });
 
 async function openWithPdfjs(bytes) {
-  return pdfjs.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false }).promise;
+  return pdfjs.getDocument({ data: new Uint8Array(bytes), disableFontFace: true, useSystemFonts: false, standardFontDataUrl: STANDARD_FONTS }).promise;
 }
 
 describe('viewToPdf', () => {

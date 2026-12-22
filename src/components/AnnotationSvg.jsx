@@ -1,5 +1,6 @@
 import { pathFor } from '../lib/fabricShapes';
 import { FONT_FAMILIES, baselineOffset, textLines } from '../lib/textLayout';
+import { noteIconSrc, NOTE_SIZE } from '../lib/notes';
 
 // A light, read-only rendering of a page's annotations, used on thumbnails.
 export default function AnnotationSvg({ annotations, width, height }) {
@@ -12,6 +13,8 @@ export default function AnnotationSvg({ annotations, width, height }) {
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill={a.color} opacity={a.opacity ?? 0.4} style={{ mixBlendMode: 'multiply' }} />;
           case 'whiteout':
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill={a.fill || '#fff'} />;
+          case 'note':
+            return <image key={a.id} href={noteIconSrc(a.color)} x={a.x} y={a.y} width={NOTE_SIZE} height={NOTE_SIZE} />;
           case 'redact':
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill="#000" />;
           case 'rect':

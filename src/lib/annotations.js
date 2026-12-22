@@ -13,6 +13,7 @@
 //   line      { points: [[x1, y1], [x2, y2]], stroke, strokeWidth }
 //   arrow     { points: [[x1, y1], [x2, y2]], stroke, strokeWidth }
 //   image     { x, y, width, height, src }   (src is a PNG or JPEG data URL)
+//   note      { x, y, width, height, text, color, author, date }   (a sticky-note comment, see notes.js)
 
 let counter = 0;
 export function newId() {
@@ -22,7 +23,7 @@ export function newId() {
 
 export const BOX_TYPES = ['highlight', 'rect', 'ellipse', 'whiteout', 'redact'];
 export const POINT_TYPES = ['ink', 'line', 'arrow'];
-export const UPRIGHT_TYPES = ['text', 'image'];
+export const UPRIGHT_TYPES = ['text', 'image', 'note'];
 
 export function emptyPages(count) {
   return Array.from({ length: count }, () => []);
