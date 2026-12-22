@@ -9,6 +9,8 @@ import SignatureModal from './components/SignatureModal';
 import MergeModal from './components/MergeModal';
 import SplitModal from './components/SplitModal';
 import StampModal from './components/StampModal';
+import ExportImagesModal from './components/ExportImagesModal';
+import { filesToDocument } from './utils/imageFiles';
 import UploadArea from './components/UploadArea';
 import SearchBar, { SearchHighlights } from './components/SearchBar';
 import { Toasts } from './components/ui';
@@ -257,17 +259,17 @@ export default function App() {
     setLoadError(null);
   };
 
-  const handleFileSelect = async file => {
+  // Open one PDF, or combine several PDFs and images into one document.
+  // Comments already in a PDF become editable notes.
+  const handleFileSelect = async files => {
     setOpening(true);
     setLoadError(null);
     try {
-      const raw = new Uint8Array(await file.arrayBuffer());
-      const info = await getPDFInfo(raw);
-      // Comments already in the PDF become editable notes.
-      const { bytes, notes: found } = await extractNotes(raw, newId);
-      const pages = found || emptyPages(info.pageCount);
+      const { bytes, pages, pageCount } = await filesToDocument(files, newId);
+      const first = files[0].name;
+      const name = /\.pdf$/i.test(first) ? first : `${first.replace(/\.[^.]+$/, '')}.pdf`;
       const record = await saveDocument({
-        id: newRecordId(), name: file.name, size: bytes.length, pageCount: info.pageCount,
+        id: newRecordId(), name, size: bytes.length, pageCount,
         data: bytes, annotations: pages,
       });
       openState({ bytes, pages }, record);
@@ -588,7 +590,7 @@ export default function App() {
           onRotate={delta => rotatePage(page, delta)} onDeletePage={() => deletePage(page)} onInsertPage={() => insertPage(page)}
           canDeletePage={pageCount > 1}
           onMerge={() => setModal('merge')} onSplit={() => setModal('split')}
-          onPageNumbers={() => setModal('numbers')} onWatermark={() => setModal('watermark')}
+          onPageNumbers={() => setModal('numbers')} onWatermark={() => setModal('watermark')} onExportImages={() => setModal('images')}
           onPrint={handlePrint} onDownload={handleDownload} saveState={saveState} busy={busy} onSearch={openSearch}
         />
       )}
@@ -681,6 +683,10 @@ export default function App() {
       )}
       {modal === 'split' && doc && (
         <SplitModal onClose={() => setModal(null)} getBytes={exportBytes} totalPages={pageCount} fileName={fileName} notify={notify} />
+      )}
+      {modal === 'images' && doc && (
+        <ExportImagesModal onClose={() => setModal(null)} getBytes={exportBytes} totalPages={pageCount} currentPage={page}
+          fileName={fileName} notify={notify} />
       )}
       {(modal === 'numbers' || modal === 'watermark') && (
         <StampModal kind={modal} onClose={() => setModal(null)} onApply={opts => applyStamp(modal, opts)} />

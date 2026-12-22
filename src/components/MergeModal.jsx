@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Upload, GripVertical, Trash2, FilePlus, FileText, Star } from 'lucide-react';
 import { getPDFInfo } from '../utils/pdfUtils';
+import { isPdfFile, isImageFile } from '../utils/fileTypes';
+import { imageFileToPdf } from '../utils/imageFiles';
 import { Modal, Button } from './ui';
 
 // Combine the open document with other PDFs in any order. The open document
@@ -12,12 +14,13 @@ export default function MergeModal({ currentName, currentPages, onClose, onMerge
 
   const addFiles = async files => {
     for (const file of Array.from(files)) {
-      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
-        notify(`${file.name} is not a PDF`, 'error');
+      if (!isPdfFile(file) && !isImageFile(file)) {
+        notify(`${file.name} is not a PDF or an image`, 'error');
         continue;
       }
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        // An image joins as a one-page PDF.
+        const bytes = isPdfFile(file) ? new Uint8Array(await file.arrayBuffer()) : await imageFileToPdf(file);
         const info = await getPDFInfo(bytes);
         setItems(list => [...list, { id: `${file.name}-${Math.random()}`, name: file.name, bytes, pages: info.pageCount }]);
       } catch (err) {
@@ -51,7 +54,7 @@ export default function MergeModal({ currentName, currentPages, onClose, onMerge
   const total = items.reduce((n, i) => n + i.pages, 0);
 
   return (
-    <Modal title="Merge PDFs" icon={FilePlus} onClose={onClose}
+    <Modal title="Merge PDFs and images" icon={FilePlus} onClose={onClose}
       footer={<>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" onClick={merge} disabled={items.length < 2 || processing}>
@@ -64,8 +67,8 @@ export default function MergeModal({ currentName, currentPages, onClose, onMerge
           onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } }}
           className="flex h-24 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-neutral-700 hover:border-neutral-500">
           <Upload size={22} className="mb-1 text-neutral-500" />
-          <span className="text-sm text-neutral-400">Add PDFs (click or drop)</span>
-          <input type="file" accept=".pdf,application/pdf" multiple className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
+          <span className="text-sm text-neutral-400">Add PDFs or images (click or drop)</span>
+          <input type="file" accept=".pdf,application/pdf,image/*" multiple className="hidden" onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
         </label>
         <p className="text-xs text-neutral-500">Drag to set the order.</p>
         <div className="space-y-1.5">

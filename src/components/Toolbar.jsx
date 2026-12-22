@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   RotateCw, RotateCcw, Trash2, Download, FilePlus, Scissors, ZoomIn, ZoomOut, Undo2, Redo2,
-  FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2, Search,
+  FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2, Search, ImageDown,
 } from 'lucide-react';
 import { TOOLS } from '../lib/tools';
 
@@ -57,7 +57,7 @@ function Menu({ label, icon: Icon, items }) {
 export default function Toolbar({
   tool, setTool, zoom, setZoom, fitWidth, onUndo, onRedo, canUndo, canRedo,
   onRotate, onDeletePage, onInsertPage, canDeletePage,
-  onMerge, onSplit, onPageNumbers, onWatermark, onPrint, onDownload, saveState, busy, onSearch,
+  onMerge, onSplit, onPageNumbers, onWatermark, onPrint, onDownload, saveState, busy, onSearch, onExportImages,
 }) {
   const zoomLabel = `${Math.round(zoom * 100)}%`;
   return (
@@ -96,12 +96,13 @@ export default function Toolbar({
             saveState === 'saved' ? <><Check size={13} />Saved in browser</> : 'Saving…'}
         </span>
         <Menu label="Pages" icon={Scissors} items={[
-          { label: 'Merge with other PDFs…', icon: FilePlus, onClick: onMerge },
+          { label: 'Merge with PDFs or images…', icon: FilePlus, onClick: onMerge },
           { label: 'Split or extract pages…', icon: Scissors, onClick: onSplit },
         ]} />
         <Menu label="More" icon={MoreHorizontal} items={[
           { label: 'Add page numbers…', icon: Hash, onClick: onPageNumbers },
           { label: 'Add watermark…', icon: Stamp, onClick: onWatermark },
+          { label: 'Export pages as images…', icon: ImageDown, onClick: onExportImages },
           { label: 'Print…', icon: Printer, onClick: onPrint },
         ]} />
         <button onClick={onDownload} className="flex items-center gap-1.5 rounded-md bg-white px-3.5 py-2 text-sm font-medium text-black hover:bg-neutral-200">
