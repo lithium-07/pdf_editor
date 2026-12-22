@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 const VENDOR_CHUNKS = [
   ['pdfjs', '/node_modules/pdfjs-dist/'],
   ['pdf-lib', '/node_modules/pdf-lib/'],
-  ['pdf-lib', '/node_modules/@pdf-lib/'],
+  ['pdf-lib', '/node_modules/@pdf-lib/standard-fonts/'],
   ['fabric', '/node_modules/fabric/'],
 ]
 

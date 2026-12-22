@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, BlendMode, LineCapStyle, rgb, degrees } from 'pdf-lib';
 import { visibleBox, viewToPdf, normalizeRotation } from './geometry';
 import { baselineOffset, textLines } from './textLayout';
+import { isPdfFontId, pdfFontFamilyName, inferFontFallback, findEmbeddedFontBytes } from './pdfFonts';
 import { writeNote } from './notes';
 
 const FONT_TABLE = {
@@ -10,7 +11,10 @@ const FONT_TABLE = {
 };
 
 export function standardFontFor(ann) {
-  const row = FONT_TABLE[ann.fontFamily] || FONT_TABLE.sans;
+  const key = isPdfFontId(ann.fontFamily)
+    ? (ann.fontFallback || inferFontFallback(pdfFontFamilyName(ann.fontFamily)))
+    : ann.fontFamily;
+  const row = FONT_TABLE[key] || FONT_TABLE.sans;
   return row[(ann.bold ? 1 : 0) + (ann.italic ? 2 : 0)];
 }
 
@@ -97,11 +101,36 @@ export async function exportPdf(bytes, pages, opts = {}) {
   const doc = await PDFDocument.load(bytes);
   const pdfPages = doc.getPages();
   const fonts = new Map();
+  const embeddedFonts = new Map();
   const images = new Map();
+  let fontkitReady = false;
 
   const font = async name => {
     if (!fonts.has(name)) fonts.set(name, await doc.embedFont(name));
     return fonts.get(name);
+  };
+  const embeddedFontFor = async ann => {
+    if (!isPdfFontId(ann.fontFamily)) return null;
+    const family = pdfFontFamilyName(ann.fontFamily);
+    const key = `${family.toLowerCase()}|${ann.bold ? 1 : 0}|${ann.italic ? 1 : 0}`;
+    if (!embeddedFonts.has(key)) {
+      const fontBytes = findEmbeddedFontBytes(doc, family, { bold: !!ann.bold, italic: !!ann.italic });
+      if (!fontBytes) {
+        embeddedFonts.set(key, null);
+      } else {
+        try {
+          if (!fontkitReady) {
+            const { default: fontkit } = await import('@pdf-lib/fontkit');
+            doc.registerFontkit(fontkit);
+            fontkitReady = true;
+          }
+          embeddedFonts.set(key, await doc.embedFont(fontBytes));
+        } catch {
+          embeddedFonts.set(key, null);
+        }
+      }
+    }
+    return embeddedFonts.get(key);
   };
   const image = async src => {
     if (!images.has(src)) {
@@ -173,12 +202,17 @@ export async function exportPdf(bytes, pages, opts = {}) {
         case 'text': {
           const text = String(ann.text ?? '');
           if (!text.trim()) break;
-          const f = await font(standardFontFor(ann));
-          if (!canEncode(f, text.replace(/\r?\n|\r/g, ''))) {
-            if (opts.rasterizeText) {
-              const raster = await opts.rasterizeText(ann);
-              drawImageAt(await image(raster.src), ann.x, ann.y, raster.width, raster.height, ann.opacity ?? 1);
-              break;
+          const stripped = text.replace(/\r?\n|\r/g, '');
+          const embedded = await embeddedFontFor(ann);
+          let f = embedded && canEncode(embedded, stripped) ? embedded : null;
+          if (!f) {
+            f = await font(standardFontFor(ann));
+            if (!canEncode(f, stripped)) {
+              if (opts.rasterizeText) {
+                const raster = await opts.rasterizeText(ann);
+                drawImageAt(await image(raster.src), ann.x, ann.y, raster.width, raster.height, ann.opacity ?? 1);
+                break;
+              }
             }
           }
           const color = parseColor(ann.color);

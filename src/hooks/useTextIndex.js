@@ -20,7 +20,16 @@ export function loadPageText(pdfDoc, index) {
   if (!perDoc.has(index)) {
     perDoc.set(index, pdfDoc.getPage(index + 1).then(async page => {
       const tc = await page.getTextContent();
-      return buildPageText(tc.items, tc.styles, page.getViewport({ scale: 1 }).transform, measureGlyphs);
+      const fontNames = Object.keys(tc.styles || {});
+      if (fontNames.some(fn => !page.commonObjs.has(fn))) {
+        await page.getOperatorList().catch(() => {});
+      }
+      const styles = {};
+      for (const fn of fontNames) {
+        const obj = page.commonObjs.has(fn) ? page.commonObjs.get(fn) : null;
+        styles[fn] = { ...tc.styles[fn], pdfFontName: obj?.name || '' };
+      }
+      return buildPageText(tc.items, styles, page.getViewport({ scale: 1 }).transform, measureGlyphs);
     }).catch(() => null));
   }
   return perDoc.get(index);

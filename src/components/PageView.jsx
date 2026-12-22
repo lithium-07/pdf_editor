@@ -21,8 +21,12 @@ const PageView = memo(function PageView({
     });
   }, [near, pdfDoc, index, zoom, onError]);
 
-  // Highlights snap to text, so load this page's text while that tool is out.
-  const wantsText = near && tool === 'highlight' && settings.highlight.snap !== false;
+  // Highlights snap to text and the Text tool matches nearby PDF fonts, so
+  // load this page's text while either tool is out.
+  const wantsText = near && (
+    (tool === 'highlight' && settings.highlight.snap !== false) ||
+    (tool === 'text' && settings.text.matchPdf !== false)
+  );
   useEffect(() => { if (wantsText) ensureText?.(index); }, [wantsText, ensureText, index]);
 
   const width = Math.round(size.width * zoom);

@@ -4,7 +4,7 @@
 import * as fabric from 'fabric';
 import { bounds, POINT_TYPES } from './annotations';
 import { arrowPath, polylinePath } from './exportPdf';
-import { FONT_FAMILIES, LINE_HEIGHT } from './textLayout';
+import { fontCss, LINE_HEIGHT } from './textLayout';
 import { noteIconSrc, NOTE_SIZE } from './notes';
 
 const imageCache = new Map();
@@ -61,7 +61,7 @@ export async function toFabric(ann) {
         fontSize: ann.fontSize,
         fill: ann.color,
         opacity: ann.opacity ?? 1,
-        fontFamily: (FONT_FAMILIES[ann.fontFamily] || FONT_FAMILIES.sans).css,
+        fontFamily: fontCss(ann.fontFamily, ann.fontFallback),
         fontWeight: ann.bold ? 'bold' : 'normal',
         fontStyle: ann.italic ? 'italic' : 'normal',
         lineHeight: LINE_HEIGHT,
@@ -176,7 +176,7 @@ export function fromFabric(obj) {
 export function measureText(ann) {
   const t = new fabric.IText(ann.text || ' ', {
     fontSize: ann.fontSize,
-    fontFamily: (FONT_FAMILIES[ann.fontFamily] || FONT_FAMILIES.sans).css,
+    fontFamily: fontCss(ann.fontFamily, ann.fontFallback),
     fontWeight: ann.bold ? 'bold' : 'normal',
     fontStyle: ann.italic ? 'italic' : 'normal',
     lineHeight: LINE_HEIGHT,

@@ -31,10 +31,11 @@ import { exportPdf } from './lib/exportPdf';
 import { rasterizeText } from './lib/rasterizeText';
 import { measureText, loadImageElement } from './lib/fabricShapes';
 import { pageNumberAnnotations, watermarkAnnotations } from './lib/stamps';
+import { extractDocumentFonts } from './lib/pdfFonts';
 import { isTyping } from './lib/keyboard';
 
 const DEFAULT_SETTINGS = {
-  text: { fontFamily: 'sans', fontSize: 14, color: '#111827', bold: false, italic: false },
+  text: { fontFamily: 'sans', fontSize: 14, color: '#111827', bold: false, italic: false, matchPdf: true },
   highlight: { color: '#fde047', snap: true },
   ink: { stroke: '#2563eb', strokeWidth: 2 },
   shape: { stroke: '#dc2626', strokeWidth: 2, fill: null },
@@ -107,6 +108,7 @@ export default function Editor({ session, onClose, onOpenError }) {
   const [busy, setBusy] = useState(null);
   const [saveState, setSaveState] = useState('saved');
   const [formFields, setFormFields] = useState([]);
+  const [documentFonts, setDocumentFonts] = useState([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const { toasts, notify, dismiss } = useToasts();
@@ -199,11 +201,12 @@ export default function Editor({ session, onClose, onOpenError }) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [hasDoc]);
 
-  // ---- form fields ---------------------------------------------------------
+  // ---- form fields and document fonts ---------------------------------------
   useEffect(() => {
-    if (!doc?.bytes) { setFormFields([]); return undefined; }
+    if (!doc?.bytes) { setFormFields([]); setDocumentFonts([]); return undefined; }
     let cancelled = false;
     listFormFields(doc.bytes).then(f => { if (!cancelled) setFormFields(f); }).catch(() => {});
+    extractDocumentFonts(doc.bytes).then(f => { if (!cancelled) setDocumentFonts(f); }).catch(() => {});
     return () => { cancelled = true; };
   }, [doc?.bytes]);
 
@@ -233,6 +236,11 @@ export default function Editor({ session, onClose, onOpenError }) {
     }, 700);
     return () => clearTimeout(t);
   }, [doc, documentId, persist, notify]);
+
+  useEffect(() => {
+    document.title = fileName ? `${fileName} — PDF Studio` : 'PDF Studio';
+    return () => { document.title = 'PDF Studio'; };
+  }, [fileName]);
 
   useEffect(() => { if (documentId) persist().catch(() => {}); }, [fileName]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -657,6 +665,7 @@ export default function Editor({ session, onClose, onOpenError }) {
               onDuplicateSelected={() => activeLayer()?.duplicateSelection()}
               formFields={formFields} onSetField={setFormField}
               notes={notes} onSelectNote={selectNote}
+              documentFonts={documentFonts}
             />
           </>
         )}

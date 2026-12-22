@@ -1,5 +1,5 @@
 import { pathFor } from '../lib/fabricShapes';
-import { FONT_FAMILIES, baselineOffset, textLines } from '../lib/textLayout';
+import { fontCss, baselineOffset, textLines } from '../lib/textLayout';
 import { noteIconSrc, NOTE_SIZE } from '../lib/notes';
 
 // A light, read-only rendering of a page's annotations, used on thumbnails.
@@ -30,7 +30,7 @@ export default function AnnotationSvg({ annotations, width, height }) {
           case 'text':
             return (
               <text key={a.id} fill={a.color} opacity={a.opacity ?? 1} fontSize={a.fontSize}
-                fontFamily={(FONT_FAMILIES[a.fontFamily] || FONT_FAMILIES.sans).css}
+                fontFamily={fontCss(a.fontFamily, a.fontFallback)}
                 fontWeight={a.bold ? 'bold' : 'normal'} fontStyle={a.italic ? 'italic' : 'normal'}>
                 {textLines(a.text).map((line, i) => <tspan key={i} x={a.x} y={a.y + baselineOffset(a.fontSize, i)}>{line}</tspan>)}
               </text>

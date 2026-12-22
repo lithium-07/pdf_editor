@@ -1,11 +1,11 @@
-import { FONT_FAMILIES, baselineOffset, textLines, LINE_HEIGHT, FONT_SIZE_MULT } from './textLayout';
+import { fontCss, baselineOffset, textLines, LINE_HEIGHT, FONT_SIZE_MULT } from './textLayout';
 
 // Render a text annotation to a PNG with the browser's fonts. Used on export
 // for text the standard PDF fonts cannot encode (emoji, CJK, Cyrillic, ...).
 export async function rasterizeText(ann) {
   const scale = 4;
   const lines = textLines(ann.text);
-  const font = `${ann.italic ? 'italic ' : ''}${ann.bold ? 'bold ' : ''}${ann.fontSize * scale}px ${(FONT_FAMILIES[ann.fontFamily] || FONT_FAMILIES.sans).css}`;
+  const font = `${ann.italic ? 'italic ' : ''}${ann.bold ? 'bold ' : ''}${ann.fontSize * scale}px ${fontCss(ann.fontFamily, ann.fontFallback)}`;
   const measure = document.createElement('canvas').getContext('2d');
   measure.font = font;
   const width = Math.max(1, ...lines.map(l => measure.measureText(l).width)) / scale;

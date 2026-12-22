@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { buildPageText, findInText, rectsForRange, rectsInBox, mergeLineRects } from './textIndex';
+import { buildPageText, findInText, rectsForRange, rectsInBox, mergeLineRects, textStyleAt } from './textIndex';
+import { pdfFontId } from './pdfFonts';
 
 const STANDARD_FONTS = new URL('../../node_modules/pdfjs-dist/standard_fonts/', import.meta.url).pathname;
 
@@ -10,14 +11,20 @@ async function pageText(build) {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   helvetica = font;
-  build(doc, font);
+  await build(doc, font);
   const bytes = await doc.save();
   const pdf = await pdfjs.getDocument({ data: bytes, verbosity: 0, standardFontDataUrl: STANDARD_FONTS }).promise;
   const out = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const tc = await page.getTextContent();
-    out.push(buildPageText(tc.items, tc.styles, page.getViewport({ scale: 1 }).transform));
+    await page.getOperatorList();
+    const styles = {};
+    for (const fn of Object.keys(tc.styles || {})) {
+      const obj = page.commonObjs.has(fn) ? page.commonObjs.get(fn) : null;
+      styles[fn] = { ...tc.styles[fn], pdfFontName: obj?.name || '' };
+    }
+    out.push(buildPageText(tc.items, styles, page.getViewport({ scale: 1 }).transform));
   }
   return out;
 }
@@ -75,6 +82,28 @@ describe('text geometry', () => {
     expect(rectsInBox(page, { x: 40, y: 80, width: 400, height: 60 })).toHaveLength(2);
     // Nothing under the box: nothing to snap to.
     expect(rectsInBox(page, { x: 40, y: 400, width: 400, height: 50 })).toEqual([]);
+  });
+});
+
+describe('textStyleAt', () => {
+  it('samples font family, size, bold, and italic from nearby PDF text', async () => {
+    const [page] = await pageText(async (doc) => {
+      const hb = await doc.embedFont(StandardFonts.HelveticaBold);
+      const ti = await doc.embedFont(StandardFonts.TimesRomanItalic);
+      const p = doc.addPage([600, 800]);
+      p.drawText('Big Heading', { x: 50, y: 700, size: 24, font: hb });
+      p.drawText('Small body text', { x: 50, y: 600, size: 11, font: ti });
+    });
+    // Near the 24pt bold heading (view y ~ 100)
+    expect(textStyleAt(page, { x: 90, y: 92 })).toEqual({
+      fontSize: 24, fontFamily: pdfFontId('Helvetica'), fontFallback: 'sans', bold: true, italic: false,
+    });
+    // Same line to the right of the 11pt italic text (view y ~ 200)
+    expect(textStyleAt(page, { x: 220, y: 196 })).toEqual({
+      fontSize: 11, fontFamily: pdfFontId('Times New Roman'), fontFallback: 'serif', bold: false, italic: true,
+    });
+    // Far away in empty whitespace
+    expect(textStyleAt(page, { x: 300, y: 500 })).toBeNull();
   });
 });
 

@@ -3,6 +3,7 @@ import { Bold, Italic, Copy, Trash2, Info, ListChecks, SlidersHorizontal, Messag
 import { ColorPicker, Slider, Segmented, Button } from './ui';
 import { HIGHLIGHTS } from '../lib/colors';
 import { FONT_FAMILIES } from '../lib/textLayout';
+import { isPdfFontId, pdfFontFamilyName } from '../lib/pdfFonts';
 import { TOOLS } from '../lib/tools';
 import { NOTE_COLORS } from '../lib/notes';
 
@@ -16,12 +17,41 @@ const GROUP = {
   text: 'text', highlight: 'highlight', ink: 'ink', rect: 'shape', ellipse: 'shape', line: 'line', arrow: 'line',
 };
 
-function TextControls({ value, onChange }) {
+function TextControls({ value, onChange, documentFonts = [] }) {
+  const current = value.fontFamily || 'sans';
+  const showSelect = documentFonts.length > 0 || isPdfFontId(current);
+  const hasCurrentDocFont = isPdfFontId(current) && !documentFonts.some(f => f.id === current);
+  const selectFont = id => {
+    const docFont = documentFonts.find(f => f.id === id);
+    onChange({ fontFamily: id, fontFallback: docFont?.fallback });
+  };
   return (
     <div className="space-y-4">
-      <Segmented value={value.fontFamily || 'sans'} onChange={fontFamily => onChange({ fontFamily })}
-        options={Object.entries(FONT_FAMILIES).map(([k, f]) => ({ value: k, label: f.label }))} />
-      <Slider label="Size" value={value.fontSize} min={6} max={96} unit="pt" onChange={fontSize => onChange({ fontSize })} />
+      {showSelect ? (
+        <label className="block">
+          <div className="mb-1 text-xs text-neutral-400">Font</div>
+          <select
+            value={current}
+            aria-label="Font"
+            onChange={e => selectFont(e.target.value)}
+            className="w-full rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-sm text-neutral-100"
+          >
+            {(documentFonts.length > 0 || hasCurrentDocFont) && (
+              <optgroup label="Document fonts">
+                {documentFonts.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+                {hasCurrentDocFont && <option value={current}>{pdfFontFamilyName(current)}</option>}
+              </optgroup>
+            )}
+            <optgroup label="Standard">
+              {Object.entries(FONT_FAMILIES).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+            </optgroup>
+          </select>
+        </label>
+      ) : (
+        <Segmented value={current} onChange={fontFamily => onChange({ fontFamily, fontFallback: undefined })}
+          options={Object.entries(FONT_FAMILIES).map(([k, f]) => ({ value: k, label: f.label }))} />
+      )}
+      <Slider label="Size" value={value.fontSize} min={6} max={96} step={0.5} unit="pt" onChange={fontSize => onChange({ fontSize })} />
       <div className="flex gap-1">
         <button title="Bold" aria-pressed={!!value.bold} onClick={() => onChange({ bold: !value.bold })}
           className={`rounded-md p-2 ${value.bold ? 'bg-neutral-600' : 'bg-neutral-800 hover:bg-neutral-700'}`}><Bold size={15} /></button>
@@ -43,8 +73,8 @@ function StrokeControls({ value, onChange, fill }) {
   );
 }
 
-function Controls({ group, value, onChange }) {
-  if (group === 'text') return <TextControls value={value} onChange={onChange} />;
+function Controls({ group, value, onChange, documentFonts }) {
+  if (group === 'text') return <TextControls value={value} onChange={onChange} documentFonts={documentFonts} />;
   if (group === 'highlight') return <ColorPicker label="Colour" colors={HIGHLIGHTS} value={value.color} onChange={color => onChange({ color })} />;
   if (group === 'ink') return <StrokeControls value={value} onChange={onChange} />;
   if (group === 'line') return <StrokeControls value={value} onChange={onChange} />;
@@ -115,7 +145,7 @@ const SHORTCUTS = [
   ['⌘S', 'Save now'],
 ];
 
-function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSelected, onDeleteSelected, onDuplicateSelected }) {
+function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSelected, onDeleteSelected, onDuplicateSelected, documentFonts }) {
   if (selected.length) {
     const types = [...new Set(selected.map(a => a.type))];
     const single = types.length === 1 ? types[0] : null;
@@ -124,7 +154,7 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
     return (
       <div className="space-y-5">
         <div className="text-sm font-medium">{selected.length === 1 ? TYPE_LABELS[first.type] : `${selected.length} items`}</div>
-        {group && <Controls group={group} value={first} onChange={patch => onUpdateSelected(patch)} />}
+        {group && <Controls group={group} value={first} onChange={patch => onUpdateSelected(patch)} documentFonts={documentFonts} />}
         {single === 'note' && selected.length === 1 && <NoteControls note={first} onChange={onUpdateSelected} />}
         {(single === 'whiteout' || single === 'redact') && <p className="text-xs leading-relaxed text-amber-300/90">{HINTS[single]}</p>}
         {single === 'image' && (
@@ -146,7 +176,13 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
         <div className="mb-1 text-sm font-medium">{label}</div>
         <p className={`text-xs leading-relaxed ${tool === 'whiteout' || tool === 'redact' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
       </div>
-      {group && <Controls group={group} value={settings[group]} onChange={patch => onSettingsChange(group, patch)} />}
+      {group && <Controls group={group} value={settings[group]} onChange={patch => onSettingsChange(group, patch)} documentFonts={documentFonts} />}
+      {tool === 'text' && (
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <input type="checkbox" checked={settings.text.matchPdf !== false} onChange={e => onSettingsChange('text', { matchPdf: e.target.checked })} className="mt-0.5 h-4 w-4 accent-blue-500" />
+          <span>Match PDF font<span className="block text-xs text-neutral-500">Pick up the font, size and style of nearby PDF text when you click. Off: always use the settings above.</span></span>
+        </label>
+      )}
       {tool === 'note' && (
         <div className="space-y-4">
           <label className="block">

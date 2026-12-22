@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   RotateCw, RotateCcw, Trash2, Download, FilePlus, Scissors, ZoomIn, ZoomOut, Undo2, Redo2,
   FilePlus2, MoreHorizontal, Hash, Stamp, Printer, Loader2, Check, Maximize2, Search, ImageDown,
@@ -26,29 +27,64 @@ function Divider() {
   return <div className="mx-1 h-6 w-px shrink-0 bg-neutral-800" />;
 }
 
+const MENU_WIDTH = 224; // w-56
+
 function Menu({ label, icon: Icon, items }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef(null);
+  const [pos, setPos] = useState(null);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const place = () => {
+      const r = btnRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const right = Math.max(8, Math.min(window.innerWidth - r.right, window.innerWidth - MENU_WIDTH - 8));
+      setPos({ top: r.bottom + 4, right });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return undefined;
-    const close = e => { if (!ref.current?.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    const closeOutside = e => {
+      if (!btnRef.current?.contains(e.target) && !menuRef.current?.contains(e.target)) setOpen(false);
+    };
+    const onKey = e => { if (e.key === 'Escape') setOpen(false); };
+    const onScroll = e => { if (!menuRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+    };
   }, [open]);
+
   return (
-    <div className="relative" ref={ref}>
-      <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-neutral-200 hover:bg-neutral-800" aria-haspopup="menu" aria-expanded={open}>
+    <div className="relative">
+      <button ref={btnRef} onClick={() => setOpen(o => !o)} title={label} aria-label={label} className="flex items-center gap-1.5 rounded-md px-2.5 py-2 text-sm text-neutral-200 hover:bg-neutral-800" aria-haspopup="menu" aria-expanded={open}>
         <Icon size={16} /><span className="hidden lg:inline">{label}</span>
       </button>
-      {open && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-neutral-800 bg-neutral-900 py-1 shadow-2xl">
+      {open && pos && createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ top: pos.top, right: pos.right }}
+          className="fixed z-40 w-56 rounded-lg border border-neutral-800 bg-neutral-900 py-1 shadow-2xl"
+        >
           {items.map(it => (
             <button key={it.label} role="menuitem" disabled={it.disabled} onClick={() => { setOpen(false); it.onClick(); }}
               className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm text-neutral-200 hover:bg-neutral-800 disabled:opacity-40">
               <it.icon size={15} className="text-neutral-400" />{it.label}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

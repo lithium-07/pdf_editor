@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { PDFDocument, degrees, PDFName, PDFArray } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { exportPdf } from './exportPdf';
+import { exportPdf, standardFontFor } from './exportPdf';
+import { pdfFontId } from './pdfFonts';
 import { viewToPdf, visibleBox, pageViewSize } from './geometry';
 import { baselineOffset } from './textLayout';
 
@@ -121,6 +122,19 @@ describe('exportPdf', () => {
       const contents = lib.getPage(i).node.Contents();
       expect(contents instanceof PDFArray ? contents.size() : 1).toBeGreaterThan(0);
     }
+  });
+
+  it('maps PDF document fonts to their matching standard font category on export', async () => {
+    expect(standardFontFor({ fontFamily: pdfFontId('Georgia'), fontFallback: 'serif', bold: true, italic: false })).toBe('Times-Bold');
+    expect(standardFontFor({ fontFamily: pdfFontId('Fira Code'), bold: false, italic: true })).toBe('Courier-Oblique');
+    expect(standardFontFor({ fontFamily: pdfFontId('Calibri'), bold: false, italic: false })).toBe('Helvetica');
+
+    const out = await exportPdf(source, [[
+      { type: 'text', x: 20, y: 20, text: 'Matched font', fontSize: 18, fontFamily: pdfFontId('Times New Roman'), fontFallback: 'serif', bold: true },
+    ]]);
+    const page = await (await openWithPdfjs(out)).getPage(1);
+    const strs = (await page.getTextContent()).items.map(i => i.str);
+    expect(strs).toContain('Matched font');
   });
 
   it('returns an unchanged copy when there is nothing to export', async () => {

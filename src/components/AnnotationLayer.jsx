@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import * as fabric from 'fabric';
 import { newId, cloneAnnotation } from '../lib/annotations';
 import { toFabric, fromFabric } from '../lib/fabricShapes';
-import { rectsInBox, padRect } from '../lib/textIndex';
+import { rectsInBox, padRect, textStyleAt } from '../lib/textIndex';
 import { NOTE_SIZE } from '../lib/notes';
 import { isTyping } from '../lib/keyboard';
 
@@ -115,10 +115,17 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
     };
 
     const startText = async (p) => {
-      const s = props.current.settings.text;
+      const { settings, textSource } = props.current;
+      const s = settings.text;
+      const matched = s.matchPdf !== false && textSource ? textStyleAt(textSource, p) : null;
+      const fontSize = matched?.fontSize ?? s.fontSize;
+      const fontFamily = matched?.fontFamily ?? s.fontFamily;
+      const fontFallback = matched ? matched.fontFallback : s.fontFallback;
+      const bold = matched ? matched.bold : s.bold;
+      const italic = matched ? matched.italic : s.italic;
       const ann = {
-        id: newId(), type: 'text', x: p.x, y: p.y - s.fontSize * 0.6, width: 0, height: s.fontSize,
-        text: '', fontSize: s.fontSize, color: s.color, fontFamily: s.fontFamily, bold: s.bold, italic: s.italic,
+        id: newId(), type: 'text', x: p.x, y: p.y - fontSize * 0.6, width: 0, height: fontSize,
+        text: '', fontSize, color: s.color, fontFamily, ...(fontFallback ? { fontFallback } : {}), bold, italic,
       };
       const obj = await addAnnotation(ann, { select: true });
       obj.pending = true; // not in the model until it has text
@@ -227,8 +234,10 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
     canvas.on('text:changed', (opt) => {
       const obj = opt.target;
       if (!isLive(obj)) return;
+      const wasPending = obj.pending;
       obj.pending = false;
       emit([obj], { coalesce: `text:${obj.annId}` });
+      if (wasPending) reportSelection();
     });
 
     canvas.on('text:editing:exited', (opt) => {

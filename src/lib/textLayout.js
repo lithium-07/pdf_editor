@@ -1,3 +1,5 @@
+import { isPdfFontId, pdfFontFamilyName, inferFontFallback } from './pdfFonts';
+
 // Text layout constants shared by the on-screen editor (Fabric) and the PDF
 // exporter, so exported text lands where it was drawn.
 //
@@ -12,6 +14,16 @@ export const FONT_FAMILIES = {
   serif: { label: 'Serif', css: '"Times New Roman", Times, serif' },
   mono: { label: 'Mono', css: '"Courier New", Courier, monospace' },
 };
+
+export function fontCss(fontFamily, fontFallback) {
+  if (FONT_FAMILIES[fontFamily]) return FONT_FAMILIES[fontFamily].css;
+  if (isPdfFontId(fontFamily)) {
+    const name = pdfFontFamilyName(fontFamily).replace(/"/g, '\\"');
+    const fb = FONT_FAMILIES[fontFallback || inferFontFallback(name)] || FONT_FAMILIES.sans;
+    return `"${name}", ${fb.css}`;
+  }
+  return FONT_FAMILIES.sans.css;
+}
 
 export function baselineOffset(fontSize, lineIndex) {
   const h = fontSize * FONT_SIZE_MULT;

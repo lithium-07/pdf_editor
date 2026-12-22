@@ -3,6 +3,8 @@
 // highlights that snap to text. Nothing here touches the DOM: the caller
 // supplies `measure(text, style)` (relative glyph widths), so it runs in tests.
 
+import { parsePdfFontName, pdfFontId } from './pdfFonts';
+
 // a × b for pdf.js-style 6-number affine matrices.
 export function multiply(a, b) {
   return [
@@ -34,16 +36,21 @@ export function buildPageText(items, styles, transform, measure = uniform) {
       const angle = Math.atan2(tx[1], tx[0]) + (style.vertical ? Math.PI / 2 : 0);
       const fontHeight = Math.hypot(tx[2], tx[3]);
       const length = (style.vertical ? item.height : item.width) || fontHeight * 0.5 * item.str.length;
+      const ascentRatio = Number.isFinite(style.ascent) && style.ascent > 0 ? style.ascent : 0.8;
+      const descentRatio = Number.isFinite(style.descent) ? Math.abs(style.descent) : 0.2;
+      const fontMeta = parsePdfFontName(style.pdfFontName || '', { hintFamily: style.fontFamily || '' });
       segments.push({
         start: text.length,
         end: text.length + item.str.length,
         str: item.str,
         style: { ...style, fontName: item.fontName },
+        fontSize: fontHeight,
+        fontMeta,
         origin: [tx[4], tx[5]],
         dir: [Math.cos(angle), Math.sin(angle)],
         up: [Math.sin(angle), -Math.cos(angle)],
-        ascent: fontHeight * (style.ascent || 0.8),
-        descent: fontHeight * Math.abs(style.descent ?? -0.2),
+        ascent: fontHeight * ascentRatio,
+        descent: fontHeight * descentRatio,
         length,
         offsets: null,
       });
@@ -177,4 +184,42 @@ export function rectsInBox(page, box) {
 // A little room around text so highlights do not clip ascenders and descenders.
 export function padRect(r, pad = 1) {
   return { x: r.x - pad, y: r.y - pad, width: r.width + pad * 2, height: r.height + pad * 2 };
+}
+
+/**
+ * Sample the font family, size, and bold/italic style of the PDF text closest
+ * to `point` in view space. Returns null when no text is nearby.
+ */
+export function textStyleAt(page, point, { maxDistance = 48 } = {}) {
+  if (!page?.segments?.length || !point) return null;
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const seg of page.segments) {
+    if (!seg.str.trim() || !(seg.fontSize > 0) || seg.fontMeta?.symbolic) continue;
+    const box = segmentBox(page, seg, 0, seg.str.length);
+    const dx = point.x < box.x ? box.x - point.x : point.x > box.x + box.width ? point.x - (box.x + box.width) : 0;
+    const dy = point.y < box.y ? box.y - point.y : point.y > box.y + box.height ? point.y - (box.y + box.height) : 0;
+    if (dy > maxDistance) continue;
+    const maxDx = dy === 0 ? Math.max(maxDistance * 4, 200) : maxDistance;
+    if (dx > maxDx) continue;
+    // Prefer text on the same line (dy === 0) over text slightly above/below.
+    const score = Math.hypot(dx, dy * 1.5);
+    if (score < bestScore) {
+      bestScore = score;
+      best = seg;
+    }
+  }
+
+  if (!best) return null;
+  const meta = best.fontMeta;
+  const fontSize = Math.min(96, Math.max(6, Math.round(best.fontSize * 2) / 2));
+  const fontFamily = meta?.family ? pdfFontId(meta.family) : (meta?.fallback || 'sans');
+  return {
+    fontSize,
+    fontFamily,
+    fontFallback: meta?.fallback || 'sans',
+    bold: Boolean(meta?.bold),
+    italic: Boolean(meta?.italic),
+  };
 }
