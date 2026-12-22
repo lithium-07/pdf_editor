@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Upload, FileText, Clock, Trash2, AlertCircle, Loader2, PenTool, Layers, Lock } from 'lucide-react';
 import { isPdfFile, isImageFile } from '../utils/fileTypes';
+import GlyphMark from './GlyphMark';
 
 export default function UploadArea({ onFileSelect, recentDocuments, onLoadRecent, onDeleteRecent, error, loading }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -24,8 +25,9 @@ export default function UploadArea({ onFileSelect, recentDocuments, onLoadRecent
   return (
     <div className="flex flex-1 flex-col items-center overflow-y-auto p-8">
       <div className="my-auto flex w-full max-w-xl flex-col items-center py-8">
-        <div className="mb-10 text-center">
-          <h1 className="mb-3 text-4xl font-bold">PDF Studio</h1>
+        <div className="mb-10 flex flex-col items-center text-center">
+          <GlyphMark size={52} className="mb-4 shadow-lg" />
+          <h1 className="mb-2 text-4xl font-bold tracking-tight">Glyph</h1>
           <p className="text-lg text-neutral-400">Edit, sign, fill and merge PDFs, all in your browser</p>
         </div>
 

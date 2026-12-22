@@ -1,4 +1,4 @@
-# PDF Studio
+# Glyph
 
 A PDF editor that runs entirely in the browser. Files are processed locally and saved in the browser's IndexedDB; nothing is uploaded.
 

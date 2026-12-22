@@ -43,10 +43,11 @@ const DEFAULT_SETTINGS = {
   note: { color: NOTE_COLORS[0], author: '' },
 };
 
-const AUTHOR_KEY = 'pdfstudio.author';
+const AUTHOR_KEY = 'glyph.author';
+const LEGACY_AUTHOR_KEY = 'pdfstudio.author';
 const initialSettings = () => {
   let author = '';
-  try { author = localStorage.getItem(AUTHOR_KEY) || ''; } catch { /* storage blocked */ }
+  try { author = localStorage.getItem(AUTHOR_KEY) || localStorage.getItem(LEGACY_AUTHOR_KEY) || ''; } catch { /* storage blocked */ }
   return { ...DEFAULT_SETTINGS, note: { ...DEFAULT_SETTINGS.note, author } };
 };
 
@@ -238,8 +239,8 @@ export default function Editor({ session, onClose, onOpenError }) {
   }, [doc, documentId, persist, notify]);
 
   useEffect(() => {
-    document.title = fileName ? `${fileName} — PDF Studio` : 'PDF Studio';
-    return () => { document.title = 'PDF Studio'; };
+    document.title = fileName ? `${fileName} — Glyph` : 'Glyph';
+    return () => { document.title = 'Glyph'; };
   }, [fileName]);
 
   useEffect(() => { if (documentId) persist().catch(() => {}); }, [fileName]); // eslint-disable-line react-hooks/exhaustive-deps
