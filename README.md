@@ -19,12 +19,14 @@ A PDF editor that runs entirely in the browser. Files are processed locally and 
 ## Development
 
 ```sh
-npm install
-npm run dev     # http://localhost:5173
-npm test        # unit tests (Vitest)
-npm run lint
-npm run build
+make start      # installs dependencies if needed, serves http://localhost:5173 and opens it
+make test       # unit tests (Vitest)
+make lint
+make check      # lint + test + build
+make            # list every target
 ```
+
+`make start PORT=3000` changes the port and `make start OPEN=` keeps the browser closed. The npm scripts (`npm run dev`, `npm test`, `npm run lint`, `npm run build`) still work if you don't have `make`.
 
 ## How it fits together
 
