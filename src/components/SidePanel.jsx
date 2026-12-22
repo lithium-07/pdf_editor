@@ -6,7 +6,7 @@ import { FONT_FAMILIES } from '../lib/textLayout';
 import { TOOLS } from '../lib/tools';
 
 const TYPE_LABELS = {
-  text: 'Text', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', whiteout: 'Whiteout',
+  text: 'Text', highlight: 'Highlight', rect: 'Rectangle', ellipse: 'Ellipse', whiteout: 'Whiteout', redact: 'Redaction',
   ink: 'Drawing', line: 'Line', arrow: 'Arrow', image: 'Image',
 };
 
@@ -60,7 +60,8 @@ const HINTS = {
   ellipse: 'Drag to draw an ellipse.',
   line: 'Drag to draw a line.',
   arrow: 'Drag from the tail to the point of the arrow.',
-  whiteout: 'Drag to cover part of the page with white. This only hides content visually: the original text is still in the file, so do not use it to redact sensitive information.',
+  whiteout: 'Drag to cover part of the page with white. This only hides content visually: the original text is still in the file. Use Redact for sensitive information.',
+  redact: 'Drag over anything that must not be in the file. On download, every page with a redaction is flattened to an image and the content under the boxes is permanently removed, along with that page\'s form fields and comments. Text elsewhere on those pages can no longer be selected or searched. Use search (⌘F) to redact every occurrence of a phrase.',
   signature: 'Click where the signature should go.',
   image: 'Click where the image should go.',
   eraser: 'Click or drag over items to delete them.',
@@ -88,7 +89,7 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
       <div className="space-y-5">
         <div className="text-sm font-medium">{selected.length === 1 ? TYPE_LABELS[first.type] : `${selected.length} items`}</div>
         {group && <Controls group={group} value={first} onChange={patch => onUpdateSelected(patch)} />}
-        {single === 'whiteout' && <p className="text-xs leading-relaxed text-amber-300/90">{HINTS.whiteout}</p>}
+        {(single === 'whiteout' || single === 'redact') && <p className="text-xs leading-relaxed text-amber-300/90">{HINTS[single]}</p>}
         {single === 'image' && (
           <Slider label="Opacity" value={Math.round((first.opacity ?? 1) * 100)} min={10} max={100} unit="%" onChange={v => onUpdateSelected({ opacity: v / 100 })} />
         )}
@@ -106,7 +107,7 @@ function PropertiesTab({ tool, settings, onSettingsChange, selected, onUpdateSel
     <div className="space-y-5">
       <div>
         <div className="mb-1 text-sm font-medium">{label}</div>
-        <p className={`text-xs leading-relaxed ${tool === 'whiteout' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
+        <p className={`text-xs leading-relaxed ${tool === 'whiteout' || tool === 'redact' ? 'text-amber-300/90' : 'text-neutral-400'}`}>{HINTS[tool]}</p>
       </div>
       {group && <Controls group={group} value={settings[group]} onChange={patch => onSettingsChange(group, patch)} />}
       {tool === 'highlight' && (

@@ -12,6 +12,8 @@ export default function AnnotationSvg({ annotations, width, height }) {
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill={a.color} opacity={a.opacity ?? 0.4} style={{ mixBlendMode: 'multiply' }} />;
           case 'whiteout':
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill={a.fill || '#fff'} />;
+          case 'redact':
+            return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill="#000" />;
           case 'rect':
             return <rect key={a.id} x={a.x} y={a.y} width={a.width} height={a.height} fill={a.fill || 'none'} stroke={a.stroke} strokeWidth={a.strokeWidth} />;
           case 'ellipse':

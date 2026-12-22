@@ -1,5 +1,5 @@
 import {
-  MousePointer2, Type, Highlighter, Pencil, Square, Circle, Minus, MoveUpRight, RectangleHorizontal, PenTool, Image, Eraser,
+  MousePointer2, Type, Highlighter, Pencil, Square, Circle, Minus, MoveUpRight, RectangleHorizontal, PenTool, Image, Eraser, EyeOff,
 } from 'lucide-react';
 
 // Annotation tools, in toolbar order, with their single-key shortcuts.
@@ -13,6 +13,7 @@ export const TOOLS = [
   { id: 'line', icon: Minus, label: 'Line', key: 'L' },
   { id: 'arrow', icon: MoveUpRight, label: 'Arrow', key: 'A' },
   { id: 'whiteout', icon: RectangleHorizontal, label: 'Whiteout', key: 'W' },
+  { id: 'redact', icon: EyeOff, label: 'Redact', key: 'X' },
   { id: 'signature', icon: PenTool, label: 'Signature', key: 'S' },
   { id: 'image', icon: Image, label: 'Image', key: 'I' },
   { id: 'eraser', icon: Eraser, label: 'Eraser', key: 'E' },

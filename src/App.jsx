@@ -21,8 +21,9 @@ import { useSearch } from './hooks/useSearch';
 import { padRect } from './lib/textIndex';
 import {
   rotatePages, deletePages, reorderPages, insertBlankPage, mergePDFs, getPDFInfo, getPageViewSizes,
-  listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab,
+  listFormFields, setFormFieldValue, downloadPDF, openPdfInNewTab, loadPDFForRendering, renderRedactedPage,
 } from './utils/pdfUtils';
+import { applyRedactions, hasRedactions } from './lib/redact';
 import { saveDocument, getAllDocuments, deleteDocument, newRecordId } from './utils/storage';
 import {
   emptyPages, newId, rotateAnnotations, deletePageAnnotations, reorderPageAnnotations,
@@ -311,6 +312,9 @@ export default function App() {
     addAnnotations(perPage);
     notify(message(search.matches.length), 'success');
   };
+  const redactAllMatches = () => {
+    markAllMatches(r => ({ type: 'redact', ...r }), n => `Marked ${n} match${n === 1 ? '' : 'es'} for redaction. They are removed when you download.`);
+  };
   const highlightAllMatches = () => markAllMatches(
     r => ({ type: 'highlight', ...r, color: settings.highlight.color, opacity: 0.4 }),
     n => `Highlighted ${n} match${n === 1 ? '' : 'es'}`,
@@ -453,17 +457,34 @@ export default function App() {
   }, [placeImage, notify]);
 
   // ---- export ----------------------------------------------------------------
-  const exportBytes = useCallback(async () => {
+  // The document with every edit applied, as the downloaded file will be.
+  // `onRedacted` hears which pages were flattened by redaction.
+  const exportBytes = useCallback(async ({ onRedacted } = {}) => {
     layers.current.forEach(l => l.finishEditing());
     await new Promise(r => setTimeout(r, 0));
     const d = docRef.current;
-    return exportPdf(d.bytes, d.pages, { rasterizeText });
+    const out = await exportPdf(d.bytes, d.pages, { rasterizeText });
+    if (!hasRedactions(d.pages)) return out;
+    const rendered = await loadPDFForRendering(out);
+    try {
+      const result = await applyRedactions(out, d.pages, { renderPage: (i, rects) => renderRedactedPage(rendered, i, rects) });
+      onRedacted?.(result.pages);
+      return result.bytes;
+    } finally {
+      rendered.destroy();
+    }
   }, []);
+
+  const redactionNotice = pagesDone => {
+    if (!pagesDone.length) return;
+    const list = pagesDone.map(i => i + 1).join(', ');
+    notify(`Redacted page${pagesDone.length === 1 ? '' : 's'} ${list}: content under the boxes is removed from the file.`, 'success');
+  };
 
   const handleDownload = async () => {
     setBusy('Preparing download…');
     try {
-      downloadPDF(await exportBytes(), `${baseName(fileName)}-edited.pdf`);
+      downloadPDF(await exportBytes({ onRedacted: redactionNotice }), `${baseName(fileName)}-edited.pdf`);
     } catch (err) {
       console.error(err);
       notify(`Export failed: ${err.message}`, 'error');
@@ -576,7 +597,7 @@ export default function App() {
               />
               {searchOpen && (
                 <SearchBar search={search} focusKey={searchFocus} pageCount={pageCount} onGo={goToMatch}
-                  onClose={() => setSearchOpen(false)} onHighlightAll={highlightAllMatches} />
+                  onClose={() => setSearchOpen(false)} onHighlightAll={highlightAllMatches} onRedactAll={redactAllMatches} />
               )}
               <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center">
                 <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-neutral-800 bg-neutral-900/95 px-1 py-1 shadow-lg backdrop-blur">

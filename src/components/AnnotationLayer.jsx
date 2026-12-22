@@ -5,7 +5,7 @@ import { toFabric, fromFabric } from '../lib/fabricShapes';
 import { rectsInBox, padRect } from '../lib/textIndex';
 import { isTyping } from '../lib/keyboard';
 
-const DRAG_TOOLS = ['highlight', 'rect', 'ellipse', 'whiteout'];
+const DRAG_TOOLS = ['highlight', 'rect', 'ellipse', 'whiteout', 'redact'];
 const STROKE_TOOLS = ['ink', 'line', 'arrow'];
 const MIN_SIZE = 3;
 
@@ -87,6 +87,7 @@ const AnnotationLayer = forwardRef(function AnnotationLayer(
       const s = props.current.settings;
       if (type === 'highlight') return { type, ...boxFrom(start, end), color: s.highlight.color, opacity: 0.4 };
       if (type === 'whiteout') return { type, ...boxFrom(start, end), fill: '#ffffff' };
+      if (type === 'redact') return { type, ...boxFrom(start, end) };
       if (type === 'rect' || type === 'ellipse') {
         return { type, ...boxFrom(start, end), stroke: s.shape.stroke, strokeWidth: s.shape.strokeWidth, fill: s.shape.fill };
       }

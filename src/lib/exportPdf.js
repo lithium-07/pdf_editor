@@ -134,6 +134,10 @@ export async function exportPdf(bytes, pages, opts = {}) {
         case 'whiteout':
           svg(rectPath(ann), { color: parseColor(ann.fill, '#ffffff') });
           break;
+        case 'redact':
+          // Drawn black here; applyRedactions (redact.js) then removes what is under it.
+          svg(rectPath(ann), { color: rgb(0, 0, 0) });
+          break;
         case 'rect':
         case 'ellipse': {
           const path = ann.type === 'rect' ? rectPath(ann) : ellipsePath(ann);

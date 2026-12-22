@@ -47,6 +47,31 @@ export async function renderPageToCanvas(pdfDoc, pageNum, canvas, scale = 1.5, {
   return { width: viewport.width, height: viewport.height };
 }
 
+// An image of one page (view space, `dpi` resolution) with `rects` filled
+// black, for redaction (see lib/redact.js).
+export async function renderRedactedPage(pdfDoc, index, rects, { dpi = 180, maxPixels = 24e6 } = {}) {
+  const page = await pdfDoc.getPage(index + 1);
+  const base = page.getViewport({ scale: 1 });
+  const scale = Math.min(dpi / 72, Math.sqrt(maxPixels / (base.width * base.height)));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+  ctx.fillStyle = '#000000';
+  for (const r of rects) {
+    const x = Math.floor(r.x * scale);
+    const y = Math.floor(r.y * scale);
+    ctx.fillRect(x, y, Math.ceil((r.x + r.width) * scale) - x, Math.ceil((r.y + r.height) * scale) - y);
+  }
+  const blob = await new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Could not render the page'))), 'image/png'));
+  canvas.width = 0; // release the pixels now rather than at the next GC
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), type: 'png' };
+}
+
 export function downloadPDF(pdfBytes, filename = 'document.pdf') {
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);

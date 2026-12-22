@@ -8,6 +8,7 @@
 //   rect      { x, y, width, height, stroke, strokeWidth, fill }   (fill may be null)
 //   ellipse   { x, y, width, height, stroke, strokeWidth, fill }
 //   whiteout  { x, y, width, height, fill }
+//   redact    { x, y, width, height }   (content under it is removed on export, see redact.js)
 //   ink       { points: [[x, y], ...], stroke, strokeWidth, opacity }
 //   line      { points: [[x1, y1], [x2, y2]], stroke, strokeWidth }
 //   arrow     { points: [[x1, y1], [x2, y2]], stroke, strokeWidth }
@@ -19,7 +20,7 @@ export function newId() {
   return `a${Date.now().toString(36)}${counter.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-export const BOX_TYPES = ['highlight', 'rect', 'ellipse', 'whiteout'];
+export const BOX_TYPES = ['highlight', 'rect', 'ellipse', 'whiteout', 'redact'];
 export const POINT_TYPES = ['ink', 'line', 'arrow'];
 export const UPRIGHT_TYPES = ['text', 'image'];
 

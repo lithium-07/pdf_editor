@@ -78,6 +78,13 @@ export async function toFabric(ann) {
       return finish(new fabric.Rect({
         ...common, ...centre, width: ann.width, height: ann.height, fill: ann.fill || '#ffffff', strokeWidth: 0,
       }), ann);
+    case 'redact':
+      // Marked, not yet applied: dark enough to read as a redaction, light
+      // enough to check what it covers. Export makes it solid and final.
+      return finish(new fabric.Rect({
+        ...common, ...centre, width: ann.width, height: ann.height,
+        fill: 'rgba(0,0,0,0.55)', stroke: '#ef4444', strokeWidth: 1.5, strokeDashArray: [5, 3],
+      }), ann);
     case 'rect':
       return finish(new fabric.Rect({
         ...common, ...centre, width: ann.width, height: ann.height,
